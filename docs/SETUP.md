@@ -9,13 +9,19 @@ About 30 minutes, once. You need a Cloudflare account (free plan is fine) and a 
 4. In GitHub, open this project > Settings > Secrets and variables > Actions, and add:
    - `CLOUDFLARE_API_TOKEN` = the token
    - `CLOUDFLARE_ACCOUNT_ID` = the account ID
-5. Push to `main` (or Actions > Test and deploy > Run workflow). The first run makes the database and photo storage and puts the app live at `https://greenhaven-shop.<your-subdomain>.workers.dev`. You can add your own web address later under the Worker's Settings > Domains.
+5. Push to `main` (or Actions > Test and deploy > Run workflow). The first run makes the database and photo storage and puts the app live at `https://greenhaven-shop.<your-subdomain>.workers.dev`.
+
+## 1b. Your own address (app.greenhavenstudios.com)
+1. In Cloudflare: Add a domain > `greenhavenstudios.com` > Free plan. Cloudflare shows two **nameservers**.
+2. Where you bought the domain, replace its nameservers with those two. This can take up to a day to switch over.
+3. When Cloudflare says the domain is active: Workers & Pages > greenhaven-shop > Settings > Domains & Routes > Add > Custom domain > `app.greenhavenstudios.com`.
+4. The main `greenhavenstudios.com` stays free for a public website later.
 
 ## 2. Google sign-in
 1. Go to console.cloud.google.com, make a project called "Greenhaven Shop".
 2. APIs & Services > OAuth consent screen: User type **External**, app name "Greenhaven Studios", your email. Publish the app (no Google review is needed for name and email only).
 3. APIs & Services > Credentials > Create credentials > OAuth client ID > **Web application**.
-   - Authorized redirect URI: `https://<your app address>/auth/google/callback`
+   - Authorized redirect URI: `https://app.greenhavenstudios.com/auth/google/callback` (add the workers.dev one too if you use it before the domain is ready)
 4. Copy the **Client ID** and **Client secret**.
 
 ## 3. Secrets in Cloudflare
