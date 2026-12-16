@@ -1,0 +1,54 @@
+# Runs the tests on every pull request, and puts the app live on Cloudflare on every push to main.
+# Needs two GitHub secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (see docs/SETUP.md).
+name: Test and deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npx tsc -p .
+      - run: npx vite build
+      - run: bash test/start.sh
+      - run: node test/e2e.mjs
+      - if: failure()
+        run: cat .test-logs/*.log
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx vite build
+      - name: Make the database and photo storage the first time, then point the config at the database
+        run: |
+          find_db() { npx wrangler d1 list --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const d=JSON.parse(s).find(x=>x.name==='greenhaven-shop');console.log(d?d.uuid:'')})"; }
+          DB_ID=$(find_db)
+          if [ -z "$DB_ID" ]; then npx wrangler d1 create greenhaven-shop; DB_ID=$(find_db); fi
+          npx wrangler r2 bucket list | grep -q 'greenhaven-shop-photos' || npx wrangler r2 bucket create greenhaven-shop-photos
+          sed -i "s/\"D1_DATABASE_ID\"/\"$DB_ID\"/" wrangler.jsonc
+      - run: npx wrangler d1 migrations apply greenhaven-shop --remote
+      - run: npx wrangler deploy

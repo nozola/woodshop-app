@@ -1,0 +1,370 @@
+// End-to-end tests. Run `bash test/start.sh` first, then `node test/e2e.mjs`.
+// Signs in through the fake Google (test/mock-google.mjs) and drives the real app in a browser.
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+const BASE = 'http://127.0.0.1:8787';
+const GOOGLE = 'http://127.0.0.1:8790';
+const SHOTS = process.env.SHOTS; // folder for screenshots, optional
+let passed = 0, failed = 0;
+const test = async (name, fn) => {
+  try { await fn(); passed++; console.log(`  ok  ${name}`); }
+  catch (e) { failed++; console.log(`  FAIL ${name}\n       ${e.message.split('\n').slice(0, 6).join('\n       ')}`); }
+};
+
+const browser = await chromium.launch();
+async function signIn(email, name, viewport = { width: 1280, height: 860 }) {
+  await fetch(`${GOOGLE}/set?email=${encodeURIComponent(email)}&name=${encodeURIComponent(name)}`);
+  const ctx = await browser.newContext({ viewport });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => console.log('  page error:', e.message));
+  await page.goto(BASE);
+  await page.getByRole('link', { name: 'Sign in with Google' }).click();
+  return page;
+}
+const call = (page, path, opts = {}) => page.evaluate(async ([path, opts]) => {
+  const r = await fetch(path, { method: opts.method ?? (opts.body ? 'POST' : 'GET'), headers: opts.body ? { 'Content-Type': 'application/json' } : {}, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  return { status: r.status, json: await r.json().catch(() => null) };
+}, [path, opts]);
+const panel = (page) => page.locator('.side-panel').last();
+const field = (scope, label) => {
+  const pg = typeof scope.page === 'function' ? scope.page() : scope;
+  return scope.locator('label.field').filter({ has: pg.locator(`span:text-is("${label}")`) }).locator('input, select, textarea').first();
+};
+const shot = async (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
+const noSideScroll = async (page) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'page scrolls sideways');
+
+console.log('Greenhaven shop app tests');
+let owner, worker, projectId;
+
+await test('a Google account nobody added is turned away', async () => {
+  const p = await signIn('stranger@example.com', 'Stranger');
+  await p.getByText("stranger@example.com hasn't been added yet").waitFor();
+  await p.context().close();
+});
+
+await test('the owner signs in with Google and lands on Home', async () => {
+  owner = await signIn('owner@example.com', 'Olivia Owner');
+  await owner.getByRole('heading', { name: 'Home' }).waitFor();
+  for (const m of ['Time', 'Projects', 'Quotes', 'Bills', 'Suppliers', 'Team']) await owner.locator('.menu').getByRole('link', { name: m }).waitFor();
+  await shot(owner, 'home-empty');
+});
+
+await test('the owner adds a worker with an hourly cost', async () => {
+  await owner.locator('.menu').getByRole('link', { name: 'Team' }).click();
+  await owner.getByRole('button', { name: 'Add person' }).click();
+  const sp = panel(owner);
+  await field(sp, 'Google email').fill('sam@example.com');
+  await field(sp, 'Name').fill('Sam Sander');
+  await sp.locator('.unit.pre input').fill('30');
+  await sp.getByRole('button', { name: 'Save' }).click();
+  await owner.getByRole('button', { name: 'Sam Sander' }).waitFor();
+  await owner.locator('tr', { hasText: 'Sam Sander' }).getByText('$30.00').waitFor();
+  // the owner also costs $40/hr
+  const users = (await call(owner, '/api/users')).json;
+  const me = users.find((u) => u.email === 'owner@example.com');
+  assert.equal((await call(owner, `/api/users/${me.id}`, { method: 'PATCH', body: { hourly_cost_cents: 4000 } })).status, 200);
+  assert.equal((await call(owner, `/api/users/${me.id}`, { method: 'PATCH', body: { role: 'worker' } })).status, 400, 'owner removed own access');
+});
+
+await test('suppliers: add one with parts and prices, and an outside shop', async () => {
+  await owner.locator('.menu').getByRole('link', { name: 'Suppliers' }).click();
+  await owner.getByRole('button', { name: 'Add supplier' }).click();
+  let sp = panel(owner);
+  await field(sp, 'Name').fill('Hardwood Co');
+  await field(sp, 'Phone').fill('555-0100');
+  await sp.getByRole('button', { name: 'Save' }).click();
+  await owner.getByRole('heading', { name: 'Hardwood Co' }).waitFor();
+  for (const [name, unit, price] of [['Walnut 8/4', 'bf', '14.50'], ['Wood glue', 'each', '9.99']]) {
+    await owner.getByRole('button', { name: 'Add part' }).click();
+    sp = panel(owner);
+    await field(sp, 'Part').fill(name);
+    await field(sp, 'Sold by').fill(unit);
+    await sp.locator('.unit.pre input').fill(price);
+    await sp.getByRole('button', { name: 'Save' }).click();
+    await owner.getByRole('button', { name }).waitFor();
+  }
+  await owner.locator('tr', { hasText: 'Walnut 8/4' }).getByText('$14.50').waitFor();
+  // a second supplier with cheaper walnut, and an outside shop (by API to keep it quick)
+  const s2 = (await call(owner, '/api/suppliers', { body: { name: 'Lumber Barn' } })).json.id;
+  await call(owner, `/api/suppliers/${s2}/parts`, { body: { name: 'Walnut 8/4', unit: 'bf', price_cents: 1295 } });
+  await call(owner, '/api/suppliers', { body: { name: 'Precision CNC', kind: 'outside_shop' } });
+});
+
+await test('compare prices shows the cheapest supplier', async () => {
+  await owner.locator('.menu').getByRole('link', { name: 'Suppliers' }).click();
+  await owner.getByRole('tab', { name: /Compare prices/ }).click();
+  await owner.getByRole('searchbox', { name: 'Search parts' }).fill('walnut');
+  const best = owner.locator('tr.cheapest');
+  await best.getByText('Lumber Barn').waitFor();
+  assert.equal(await best.count(), 1);
+  await owner.getByRole('tab', { name: /Outside shops/ }).click();
+  await owner.getByRole('link', { name: 'Precision CNC' }).waitFor();
+});
+
+await test('quotes: build a quote with lines, then win it into a project with tasks', async () => {
+  await owner.locator('.menu').getByRole('link', { name: 'Quotes' }).click();
+  await owner.getByRole('button', { name: 'New quote' }).click();
+  const sp = panel(owner);
+  await field(sp, 'What the job is').fill('Walnut dining table');
+  await field(sp, 'Customer').fill('Jordan Smith');
+  const lines = sp.locator('.line');
+  await field(lines.nth(0), 'Description').fill('Mill and glue up top');
+  await field(lines.nth(0), 'Qty').fill('10');
+  await lines.nth(0).locator('.unit.pre input').fill('75');
+  await sp.getByRole('button', { name: 'Material' }).click();
+  await field(lines.nth(1), 'Description').fill('Walnut 8/4');
+  await field(lines.nth(1), 'Qty').fill('60');
+  await field(lines.nth(1), 'Unit').fill('bf');
+  await lines.nth(1).locator('.unit.pre input').fill('20');
+  await sp.getByRole('button', { name: 'Sent out' }).click();
+  await field(lines.nth(2), 'Description').fill('CNC cut base');
+  await lines.nth(2).locator('.unit.pre input').fill('400');
+  await sp.getByText('$2,350.00').waitFor(); // 750 + 1200 + 400
+  await sp.getByRole('button', { name: 'Save' }).click();
+  await sp.getByRole('button', { name: 'Won: make project' }).waitFor();
+  await shot(owner, 'quote');
+  await owner.locator('tr', { hasText: 'Walnut dining table' }).getByText('$2,350.00').waitFor();
+  owner.once('dialog', (d) => d.accept());
+  await sp.getByRole('button', { name: 'Won: make project' }).click();
+  await owner.waitForURL(/\/projects\/\d+/);
+  await owner.locator('h1', { hasText: 'Walnut dining table' }).waitFor();
+  projectId = Number(owner.url().match(/projects\/(\d+)/)[1]);
+  await owner.getByRole('button', { name: 'Mill and glue up top' }).waitFor();
+  await owner.getByRole('button', { name: 'CNC cut base' }).waitFor();
+  await owner.locator('.stat', { hasText: 'Price' }).getByText('$2,350').waitFor();
+  const q = (await call(owner, '/api/quotes')).json[0];
+  assert.equal(q.status, 'won');
+  assert.equal(q.project_id, projectId);
+});
+
+await test('tasks: add one, and point the sent-out task at the outside shop', async () => {
+  await owner.getByRole('button', { name: 'Add task' }).click();
+  let sp = panel(owner);
+  await field(sp, 'Task').fill('Finish and oil');
+  await field(sp, 'Planned hours').fill('4');
+  await sp.getByRole('button', { name: 'Save' }).click();
+  await owner.getByRole('button', { name: 'Finish and oil' }).waitFor();
+  await owner.getByRole('button', { name: 'CNC cut base' }).click();
+  sp = panel(owner);
+  await field(sp, 'Outside shop').selectOption({ label: 'Precision CNC' });
+  await sp.getByRole('button', { name: 'Save' }).click();
+  await owner.locator('tr', { hasText: 'CNC cut base' }).getByText('Precision CNC').waitFor();
+  await owner.locator('tr', { hasText: 'CNC cut base' }).getByText('expected').waitFor();
+});
+
+await test('a worker signs in, sees only Time and Projects, and no money', async () => {
+  worker = await signIn('sam@example.com', 'Sam');
+  await worker.getByRole('heading', { name: 'Time' }).waitFor();
+  assert.equal(await worker.locator('.menu').getByRole('link', { name: 'Quotes' }).count(), 0);
+  assert.equal((await call(worker, '/api/quotes')).status, 403);
+  assert.equal((await call(worker, '/api/bills')).status, 403);
+  assert.equal((await call(worker, '/api/users')).status, 403);
+  const p = (await call(worker, `/api/projects/${projectId}`)).json;
+  assert.equal(p.price_cents, undefined);
+  assert.equal(p.money, undefined);
+  const parts = (await call(worker, '/api/parts?q=walnut')).json;
+  assert.ok(parts.length && parts.every((x) => x.price_cents === undefined), 'worker saw part prices');
+});
+
+await test('the worker starts and stops a timer on a task', async () => {
+  await field(worker, 'Project').selectOption({ label: 'Walnut dining table' });
+  await field(worker, 'Task').selectOption({ label: 'Mill and glue up top' });
+  await worker.getByRole('button', { name: 'Start' }).click();
+  await worker.getByText('Clocked in since').waitFor();
+  await worker.locator('.elapsed').waitFor();
+  await shot(worker, 'timer-running');
+  // owner sees them working now
+  await owner.locator('.menu').getByRole('link', { name: 'Home' }).click();
+  await owner.locator('.block', { hasText: 'Working now' }).getByText('Sam Sander').waitFor();
+  await worker.getByPlaceholder('What you worked on').fill('Jointed boards');
+  await worker.getByRole('button', { name: 'Stop' }).click();
+  await worker.getByRole('button', { name: 'Start' }).waitFor();
+  await worker.locator('tr', { hasText: 'Walnut dining table' }).getByText('Jointed boards').waitFor();
+  const t = (await call(worker, `/api/projects/${projectId}`)).json.tasks.find((k) => k.name === 'Mill and glue up top');
+  assert.equal(t.status, 'doing', 'starting a timer moves the task to Doing');
+});
+
+await test('the worker adds time after the fact and can only see their own', async () => {
+  await worker.getByRole('button', { name: 'Add time' }).click();
+  const sp = panel(worker);
+  await field(sp, 'Project').selectOption({ label: 'Walnut dining table' });
+  await field(sp, 'Task').selectOption({ label: 'Mill and glue up top' });
+  const d = new Date(); const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  await field(sp, 'Start').fill(`${day}T06:00`);
+  await field(sp, 'End').fill(`${day}T08:00`);
+  await sp.getByText('2:00 (2.0 hrs)').waitFor();
+  await sp.getByRole('button', { name: 'Save' }).click();
+  await worker.locator('tr', { hasText: 'Mill and glue up top' }).getByText('2:00').waitFor();
+  const mine = (await call(worker, `/api/time?from=2000-01-01T00:00:00Z&to=2100-01-01T00:00:00Z&user_id=999`)).json;
+  assert.ok(mine.length >= 2 && mine.every((e) => e.user_email === 'sam@example.com'));
+  // owner logs 1 hour too, on the finish task
+  const tasks = (await call(owner, `/api/projects/${projectId}`)).json.tasks;
+  const fin = tasks.find((k) => k.name === 'Finish and oil');
+  const r = await call(owner, '/api/time', { body: { project_id: projectId, task_id: fin.id, started_at: '2026-12-01T15:00:00Z', ended_at: '2026-12-01T16:00:00Z' } });
+  assert.equal(r.status, 200);
+  const bad = await call(owner, '/api/time', { body: { project_id: projectId, started_at: '2026-12-01T16:00:00Z', ended_at: '2026-12-01T15:00:00Z' } });
+  assert.equal(bad.status, 400);
+});
+
+await test('the worker adds a part from stock and a photo to the project', async () => {
+  await worker.locator('.menu').getByRole('link', { name: 'Projects' }).click();
+  await worker.getByRole('link', { name: 'Walnut dining table' }).click();
+  await worker.getByRole('tab', { name: 'Parts' }).click();
+  await worker.getByRole('button', { name: 'Add part' }).click();
+  let sp = panel(worker);
+  await field(sp, 'Find a part').fill('glue');
+  await sp.getByText('Wood glue').click();
+  await field(sp, 'Amount').fill('2');
+  await sp.getByRole('button', { name: 'Save' }).click();
+  await worker.locator('tr', { hasText: 'Wood glue' }).getByText('From stock').waitFor();
+
+  await worker.getByRole('tab', { name: 'Photos' }).click();
+  await worker.getByRole('button', { name: 'Add photos' }).click();
+  sp = panel(worker);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  await sp.locator('input[type=file]').setInputFiles({ name: 'legs.png', mimeType: 'image/png', buffer: png });
+  await field(sp, 'Caption (optional)').fill('Leg measurements');
+  await sp.getByRole('button', { name: 'Upload' }).click();
+  await worker.locator('.photo', { hasText: 'Leg measurements' }).waitFor();
+  const img = await worker.locator('.photo img').first().evaluate((i) => new Promise((ok) => (i.complete ? ok(i.naturalWidth) : (i.onload = () => ok(i.naturalWidth)))));
+  assert.equal(img, 1, 'photo did not load');
+  // other file types are refused
+  const form = await worker.evaluate(async (pid) => {
+    const f = new FormData(); f.append('file', new Blob(['x'], { type: 'text/html' }), 'x.html');
+    return (await fetch(`/api/projects/${pid}/photos`, { method: 'POST', body: f })).status;
+  }, projectId);
+  assert.equal(form, 400);
+  await worker.locator('.photo').first().click();
+  await panel(worker).getByRole('button', { name: 'Delete' }).waitFor();
+  await panel(worker).getByRole('button', { name: 'Close' }).click();
+});
+
+await test('bills: log a supplier bill for the project, prices update, sent-out cost uses the real bill', async () => {
+  await owner.locator('.menu').getByRole('link', { name: 'Bills' }).click();
+  await owner.getByRole('button', { name: 'Add bill' }).click();
+  const sp = panel(owner);
+  await field(sp, 'Supplier').selectOption({ label: 'Hardwood Co' });
+  await field(sp, 'Bill number').fill('A-100');
+  await field(sp, 'Due').fill('2020-01-01');
+  const line = sp.locator('.line').first();
+  await line.getByRole('combobox', { name: 'Part from price list' }).selectOption({ label: 'Walnut 8/4' });
+  await field(line, 'Qty').fill('50');
+  await line.locator('.unit.pre input').fill('15'); // price went up
+  await field(line, 'Project').selectOption({ label: 'Walnut dining table' });
+  await sp.getByText('$750.00').first().waitFor();
+  await sp.getByRole('button', { name: 'Save' }).click();
+  await sp.getByRole('button', { name: 'Mark paid' }).waitFor(); // the panel stays open so a picture can be added
+  await sp.getByRole('button', { name: 'Close' }).click();
+  const row = owner.locator('tr', { hasText: 'Hardwood Co' });
+  await row.getByText('Overdue').waitFor();
+  await row.getByText('Walnut dining table').waitFor();
+
+  // CNC shop bill paying for the sent-out task (by API)
+  const shops = (await call(owner, '/api/suppliers')).json;
+  const cnc = shops.find((s) => s.name === 'Precision CNC');
+  const task = (await call(owner, `/api/projects/${projectId}`)).json.tasks.find((k) => k.name === 'CNC cut base');
+  const r = await call(owner, '/api/bills', { body: { supplier_id: cnc.id, bill_date: '2026-12-10', lines: [{ description: 'Base cutting', qty: 1, unit_price_cents: 35000, task_id: task.id }] } });
+  assert.equal(r.status, 200);
+
+  // price list now says $15 with history
+  const hw = shops.find((s) => s.name === 'Hardwood Co');
+  const s = (await call(owner, `/api/suppliers/${hw.id}`)).json;
+  const walnut = s.parts.find((p) => p.name === 'Walnut 8/4');
+  assert.equal(walnut.price_cents, 1500);
+  const hist = (await call(owner, `/api/parts/${walnut.id}/history`)).json;
+  assert.equal(hist[0].price_cents, 1500);
+  assert.match(hist[0].source, /A-100/);
+});
+
+await test('the project shows what it really cost', async () => {
+  const p = (await call(owner, `/api/projects/${projectId}`)).json;
+  // labor: Sam 2h at $30 (+ a few seconds of timer) + owner 1h at $40 = ~$100
+  assert.ok(Math.abs(p.money.labor_cents - 10000) < 50, `labor ${p.money.labor_cents}`);
+  // parts: 50 bf walnut at $15 = $750 + 2 glue at $9.99 = $19.98
+  assert.equal(p.money.parts_cents, 76998);
+  // sent out: the real CNC bill ($350) replaces the $400 estimate
+  assert.equal(p.money.outsourced_cents, 35000);
+  await owner.goto(`${BASE}/projects/${projectId}`);
+  await owner.locator('.stat', { hasText: 'Cost so far' }).getByText('$1,220').waitFor();
+  await owner.locator('tr', { hasText: 'CNC cut base' }).getByText('billed').waitFor();
+  await shot(owner, 'project');
+  await owner.getByRole('tab', { name: 'Parts' }).click();
+  await owner.locator('tr', { hasText: 'Walnut 8/4' }).getByText('Bought for job').waitFor();
+  await owner.locator('tfoot').getByText('$769.98').waitFor();
+});
+
+await test('marking a bill paid moves it off the Unpaid list', async () => {
+  await owner.locator('.menu').getByRole('link', { name: 'Bills' }).click();
+  await owner.getByRole('button', { name: 'Hardwood Co' }).click();
+  await panel(owner).getByRole('button', { name: 'Mark paid' }).click();
+  await owner.locator('tr', { hasText: 'Hardwood Co' }).waitFor({ state: 'detached' });
+  await owner.getByRole('tab', { name: 'Paid', exact: true }).click();
+  await owner.locator('tr', { hasText: 'Hardwood Co' }).getByText('Paid').waitFor();
+});
+
+await test('quotes can be marked lost, and a won quote cannot be deleted', async () => {
+  const id = (await call(owner, '/api/quotes', { body: { title: 'Bookshelf', customer_name: 'Lee', status: 'sent', lines: [{ description: 'Build', qty: 1, unit_price_cents: 90000 }] } })).json.id;
+  await owner.goto(`${BASE}/quotes`);
+  await owner.getByRole('button', { name: 'Bookshelf' }).click();
+  await panel(owner).locator('.sp-foot').getByRole('button', { name: 'Lost' }).click();
+  await owner.getByRole('tab', { name: /Lost/ }).click();
+  await owner.locator('tr', { hasText: 'Bookshelf' }).waitFor();
+  const won = (await call(owner, '/api/quotes')).json.find((q) => q.status === 'won');
+  assert.equal((await call(owner, `/api/quotes/${won.id}`, { method: 'DELETE' })).status, 400);
+  assert.ok(id);
+});
+
+await test('a turned-off person is signed out', async () => {
+  const sam = (await call(owner, '/api/users')).json.find((u) => u.email === 'sam@example.com');
+  await call(owner, `/api/users/${sam.id}`, { method: 'PATCH', body: { role: 'none' } });
+  assert.equal((await call(worker, '/api/projects')).status, 401);
+  await call(owner, `/api/users/${sam.id}`, { method: 'PATCH', body: { role: 'worker' } });
+});
+
+await test('changes from another website are blocked', async () => {
+  const r = await fetch(`${BASE}/api/projects`, { method: 'POST', headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(r.status, 403);
+});
+
+await test('phone (390px): pages fit, Menu is at the bottom, side panel is full screen', async () => {
+  const cookies = await owner.context().cookies();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await ctx.addCookies(cookies);
+  const p = await ctx.newPage();
+  for (const path of ['/home', '/time', '/projects', `/projects/${projectId}`, '/quotes', '/bills', '/suppliers', '/team']) {
+    await p.goto(BASE + path);
+    await p.locator('.section-title').first().waitFor();
+    await p.waitForTimeout(150);
+    await noSideScroll(p);
+  }
+  const box = await p.locator('.menu').boundingBox();
+  assert.ok(box.y > 700, 'menu is not at the bottom');
+  await p.goto(`${BASE}/projects/${projectId}`);
+  await p.locator('.section-title').waitFor();
+  await shot(p, 'phone-project');
+  await p.goto(`${BASE}/time`);
+  await p.getByRole('button', { name: 'Start' }).waitFor();
+  await shot(p, 'phone-time');
+  await p.goto(`${BASE}/quotes`);
+  await p.getByRole('button', { name: 'New quote' }).click();
+  const sp = await p.locator('.side-panel').boundingBox();
+  assert.equal(Math.round(sp.width), 390);
+  await noSideScroll(p);
+  await shot(p, 'phone-quote');
+  await ctx.close();
+});
+
+await test('desktop screenshots', async () => {
+  await owner.goto(`${BASE}/home`);
+  await owner.getByText('Active projects').first().waitFor();
+  await shot(owner, 'home');
+  await owner.goto(`${BASE}/time`);
+  await owner.locator('.clock').waitFor();
+  await shot(owner, 'time');
+});
+
+await browser.close();
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

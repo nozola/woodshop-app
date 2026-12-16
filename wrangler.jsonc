@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "greenhaven-shop",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-10-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/auth/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "greenhaven-shop",
+      "database_id": "D1_DATABASE_ID", // the deploy job fills this in (see docs/SETUP.md)
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    { "binding": "PHOTOS", "bucket_name": "greenhaven-shop-photos" }
+  ],
+  "vars": {
+    "APP_NAME": "Greenhaven Studios",
+    "DEV_LOGIN": "false"
+    // Secrets (set in Cloudflare, never here): SESSION_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ADMIN_EMAILS
+  }
+}

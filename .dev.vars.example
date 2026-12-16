@@ -1,0 +1,9 @@
+# Local only. Copy to .dev.vars. Never commit .dev.vars.
+SESSION_SECRET=local-dev-secret-change-me
+DEV_LOGIN=true
+ADMIN_EMAILS=owner@example.com
+# Points Google sign-in at the fake Google used by the tests:
+GOOGLE_CLIENT_ID=test-client
+GOOGLE_CLIENT_SECRET=test-secret
+GOOGLE_AUTH_BASE=http://127.0.0.1:8790/auth
+GOOGLE_TOKEN_URL=http://127.0.0.1:8790/token

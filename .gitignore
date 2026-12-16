@@ -1,0 +1,7 @@
+node_modules
+dist
+.wrangler
+.dev.vars
+.test-logs
+*.pid
+test-results
