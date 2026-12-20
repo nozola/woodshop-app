@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, dateFmt, hm, hours, money, qtyFmt, today, type Me } from './api';
 import { Field, Icon, MoneyInput, Pill, Segmented, SidePanel, Tabs, useBusy, useLoad } from './ui';
 import { Link, navigate } from './App';
 import { EntryPanel, type Entry } from './Time';
 import { JobFields, jobInfo, mapsLink } from './JobFields';
+import { QuotePanel } from './Quotes';
 
 interface Money { hours: number; labor_cents: number; parts_cents: number; outsourced_cents: number; cost_cents: number }
 interface ProjectRow extends Partial<Money> { id: number; name: string; customer_name: string | null; gc_name: string | null; status: string; due_on: string | null; price_cents?: number;
@@ -95,11 +96,16 @@ function ProjectPanel({ project, onClose, onSaved }: { project?: Project; onClos
   );
 }
 
-type Tab = 'tasks' | 'time' | 'parts' | 'photos';
+type Tab = 'tasks' | 'time' | 'parts' | 'photos' | 'quotes';
 
 export function ProjectPage({ id, me }: { id: number; me: Me }) {
   const admin = me.role === 'admin';
   const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(location.search).get('tab') as Tab) || 'tasks');
+  useEffect(() => {
+    const f = () => { setTab((new URLSearchParams(location.search).get('tab') as Tab) || 'tasks'); reload(); };
+    window.addEventListener('popstate', f);
+    return () => window.removeEventListener('popstate', f);
+  }, []); // eslint-disable-line
   const [editing, setEditing] = useState(false);
   const { data: p, error, reload } = useLoad(() => api<Project>(`/api/projects/${id}`), [id]);
   if (error) return <div className="page"><div className="error">{error}</div></div>;
@@ -118,7 +124,7 @@ export function ProjectPage({ id, me }: { id: number; me: Me }) {
       {admin && m && (
         <div className="stats">
           <div className="stat"><div className="label">Price</div><div className="value">{money(p.price_cents, { whole: true })}</div>
-            <div className="sub">{p.quote_id ? <Link to={`/quotes?open=${p.quote_id}`}>From quote</Link> : 'No quote'}</div></div>
+            <div className="sub"><button className="link" onClick={() => changeTab('quotes')}>{p.quote_id ? 'From quotes' : 'Quotes'}</button></div></div>
           <div className="stat"><div className="label">Cost so far</div><div className="value">{money(m.cost_cents, { whole: true })}</div>
             <div className="sub">Labor {money(m.labor_cents, { whole: true })} · Parts {money(m.parts_cents, { whole: true })} · Sent out {money(m.outsourced_cents, { whole: true })}</div></div>
           <div className="stat"><div className="label">Left</div><div className={`value ${left < 0 ? 'bad' : 'good'}`}>{money(left, { whole: true })}</div>
@@ -140,11 +146,12 @@ export function ProjectPage({ id, me }: { id: number; me: Me }) {
         </section>
       )}
 
-      <Tabs value={tab} onChange={changeTab} options={[['tasks', 'Tasks', p.tasks.length], ['time', 'Time'], ['parts', 'Parts'], ['photos', 'Photos']]} />
+      <Tabs value={tab} onChange={changeTab} options={[['tasks', 'Tasks', p.tasks.length], ['time', 'Time'], ['parts', 'Parts'], ['photos', 'Photos'], ...(admin ? [['quotes', 'Quotes'] as [Tab, string]] : [])]} />
       {tab === 'tasks' && <TasksTab p={p} admin={admin} reload={reload} />}
       {tab === 'time' && <TimeTab p={p} me={me} reload={reload} />}
       {tab === 'parts' && <PartsTab p={p} admin={admin} me={me} reload={reload} />}
       {tab === 'photos' && <PhotosTab projectId={p.id} me={me} />}
+      {tab === 'quotes' && admin && <QuotesTab p={p} reload={reload} />}
       {editing && <ProjectPanel project={p} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />}
     </div>
   );
@@ -435,5 +442,38 @@ function PhotoPanel({ photo, me, onClose, onSaved }: { photo: Photo; me: Me; onC
       <Field label="Caption"><input value={caption} onChange={(e) => setCaption(e.target.value)} /></Field>
       {error && <div className="error">{error}</div>}
     </SidePanel>
+  );
+}
+
+// ---------- quotes for this project (owner only) ----------
+function QuotesTab({ p, reload }: { p: Project; reload: () => void }) {
+  const { data, error, reload: again } = useLoad(() => api<{ id: number; title: string; status: string; sent_on: string | null; decided_on: string | null; total_cents: number }[]>(`/api/projects/${p.id}/quotes`), [p.id]);
+  const [open, setOpen] = useState<number | 'new' | null>(null);
+  const won = (data ?? []).filter((q) => q.status === 'won').reduce((s, q) => s + q.total_cents, 0);
+  return (
+    <section className="block flush">
+      <h3>Quotes<span className="right"><button className="btn sm primary" onClick={() => setOpen('new')}><Icon name="plus" />New quote</button></span></h3>
+      <p className="muted small" style={{ margin: '4px 20px 0' }}>Extra work for this job? Make a new quote here. When it's won, its price and tasks are added to this project.</p>
+      {error && <div className="error" style={{ margin: 16 }}>{error}</div>}
+      {data && !data.length && <div className="empty">No quotes for this project yet.</div>}
+      {data && data.length > 0 && (
+        <div className="grid-card" style={{ marginTop: 12 }}>
+          <table className="report">
+            <thead><tr><th>Quote</th><th>Status</th><th className="num">Total</th></tr></thead>
+            <tbody>
+              {data.map((q) => (
+                <tr key={q.id} className="click" onClick={() => setOpen(q.id)}>
+                  <td><button className="link">{q.title}</button><span className="sub">{dateFmt(q.sent_on ?? q.decided_on)}</span></td>
+                  <td><Pill s={q.status} /></td>
+                  <td className="num">{money(q.total_cents)}</td>
+                </tr>
+              ))}
+            </tbody>
+            {won > 0 && <tfoot><tr><td colSpan={2}>Won</td><td className="num">{money(won)}</td></tr></tfoot>}
+          </table>
+        </div>
+      )}
+      {open && <QuotePanel id={open === 'new' ? null : open} projectId={p.id} onClose={() => { setOpen(null); again(); reload(); }} onSaved={(nid) => { again(); if (nid) setOpen(nid); }} />}
+    </section>
   );
 }

@@ -39,7 +39,7 @@ export function QuotesPage() {
                 {rows.map((q) => (
                   <tr key={q.id} className="click" onClick={() => setOpen(q.id)}>
                     <td><button className="link">{q.title}</button><span className="sub">{[q.customer_name, q.gc_name && `via ${q.gc_name}`].filter(Boolean).join(' · ')}</span></td>
-                    <td><Pill s={q.status} />{q.project_id && <span className="sub"><Link to={`/projects/${q.project_id}`}>{q.project_name}</Link></span>}</td>
+                    <td><Pill s={q.status} />{q.project_id && <span className="sub">{q.status === 'won' ? '' : 'for '}<Link to={`/projects/${q.project_id}`}>{q.project_name}</Link></span>}</td>
                     <td className="hide-phone">{dateFmt(q.sent_on) || <span className="muted">–</span>}</td>
                     <td className="num">{money(q.total_cents)}</td>
                   </tr>
@@ -57,8 +57,17 @@ export function QuotesPage() {
 const blankLine = (kind: Line['kind'] = 'labor'): Line => ({ kind, description: '', qty: '1', unit: kind === 'labor' ? 'hrs' : '', unit_price_cents: null });
 const lineTotal = (l: Line) => Math.round((parseFloat(l.qty) || 0) * (l.unit_price_cents ?? 0));
 
-function QuotePanel({ id, onClose, onSaved }: { id: number | null; onClose: () => void; onSaved: (id?: number) => void }) {
-  const [f, setF] = useState({ title: '', customer_name: '', customer_email: '', customer_phone: '', status: 'draft' as Quote['status'], sent_on: '', decided_on: '', notes: '', ...jobInfo(null) });
+export function QuotePanel({ id, onClose, onSaved, projectId }: { id: number | null; onClose: () => void; onSaved: (id?: number) => void; projectId?: number }) {
+  const [f, setF] = useState({ title: '', customer_name: '', customer_email: '', customer_phone: '', status: 'draft' as Quote['status'], sent_on: '', decided_on: '', notes: '', ...jobInfo(null),
+    project_id: '' });
+  const projects = useLoad(() => api<{ id: number; name: string; status: string }[]>('/api/projects'));
+  // picking a project fills in its customer, contractor and address
+  const pickProject = async (v: string, base = f) => {
+    if (!v) return setF({ ...base, project_id: '' });
+    const p = await api<any>(`/api/projects/${v}`);
+    setF({ ...base, project_id: v, customer_name: p.customer_name ?? '', customer_email: p.customer_email ?? '', customer_phone: p.customer_phone ?? '', ...jobInfo(p) });
+  };
+  useEffect(() => { if (!id && projectId) pickProject(String(projectId)); }, []); // eslint-disable-line
   const [lines, setLines] = useState<Line[]>([blankLine()]);
   const [q, setQ] = useState<Quote | null>(null);
   const { busy, error, run } = useBusy();
@@ -67,7 +76,7 @@ function QuotePanel({ id, onClose, onSaved }: { id: number | null; onClose: () =
     api<Quote>(`/api/quotes/${id}`).then((x) => {
       setQ(x);
       setF({ title: x.title, customer_name: x.customer_name, customer_email: x.customer_email ?? '', customer_phone: x.customer_phone ?? '', status: x.status,
-        sent_on: x.sent_on ?? '', decided_on: x.decided_on ?? '', notes: x.notes ?? '', ...jobInfo(x) });
+        sent_on: x.sent_on ?? '', decided_on: x.decided_on ?? '', notes: x.notes ?? '', ...jobInfo(x), project_id: x.project_id ? String(x.project_id) : '' });
       setLines(x.lines!.length ? x.lines!.map((l) => ({ ...l, qty: String(l.qty), unit: l.unit ?? '' })) : [blankLine()]);
     });
   }, [id]);
@@ -83,10 +92,11 @@ function QuotePanel({ id, onClose, onSaved }: { id: number | null; onClose: () =
     if (id) onClose();
   });
   const win = () => run(async () => {
-    if (!confirm('Mark this quote won and make a project from it?')) return;
+    if (!confirm(f.project_id ? 'Mark this quote won and add it to the project?' : 'Mark this quote won and make a project from it?')) return;
     await api(`/api/quotes/${id}`, { method: 'PUT', body: payload() });
     const r = await api<{ project_id: number }>(`/api/quotes/${id}/win`, { body: {} });
-    navigate(`/projects/${r.project_id}`);
+    onClose();
+    navigate(`/projects/${r.project_id}?tab=tasks`);
   });
   const del = () => confirm('Delete this quote?') && run(async () => { await api(`/api/quotes/${id}`, { method: 'DELETE' }); onSaved(); onClose(); });
 
@@ -94,15 +104,21 @@ function QuotePanel({ id, onClose, onSaved }: { id: number | null; onClose: () =
     <SidePanel wide title={id ? (q ? q.title : 'Quote') : 'New quote'} onClose={onClose}
       footer={<>
         {!won && <button className="btn primary" disabled={busy} onClick={() => save()}>Save</button>}
-        {id && !won && <button className="btn" disabled={busy} onClick={win}>Won: make project</button>}
+        {id && !won && <button className="btn" disabled={busy} onClick={win}>{f.project_id ? 'Won: add to project' : 'Won: make project'}</button>}
         {id && !won && f.status !== 'lost' && <button className="btn" disabled={busy} onClick={() => save({ status: 'lost', decided_on: f.decided_on || today() })}>Lost</button>}
         {won && q?.project_id && <Link className="btn primary" to={`/projects/${q.project_id}`}>Open project</Link>}
         {won && <button className="btn" disabled={busy} onClick={() => save()}>Save notes</button>}
         <span className="grow" />
         {id && !won && <button className="btn danger" disabled={busy} onClick={del}>Delete</button>}
       </>}>
-      {won && <div className="notice">This quote was won and became a project. Change the price on the project.</div>}
+      {won && <div className="notice">This quote was won. Change the price on the project.</div>}
       <div className="fields">
+        <Field label="Project" full hint={f.project_id ? 'When it\'s won, its price and tasks are added to this project.' : 'A new project is made when it\'s won.'}>
+          <select value={f.project_id} disabled={won} onChange={(e) => pickProject(e.target.value)}>
+            <option value="">New project</option>
+            {(projects.data ?? []).filter((p) => p.status !== 'done' || String(p.id) === f.project_id).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </Field>
         <Field label="What the job is" full><input value={f.title} onChange={set('title')} placeholder="Walnut dining table, 8 ft" disabled={won} /></Field>
         <Field label="Customer" full><input value={f.customer_name} onChange={set('customer_name')} disabled={won} /></Field>
         <Field label="Email"><input type="email" value={f.customer_email} onChange={set('customer_email')} disabled={won} /></Field>

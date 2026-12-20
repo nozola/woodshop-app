@@ -183,6 +183,10 @@ app.get('/api/quotes', requireAdmin, async (c) =>
   c.json(await all(c, `SELECT q.*, ${quoteTotal} AS total_cents, p.name AS project_name FROM quotes q
     LEFT JOIN projects p ON p.id = q.project_id ORDER BY q.created_at DESC, q.id DESC`)));
 
+app.get('/api/projects/:id/quotes', requireAdmin, async (c) =>
+  c.json(await all(c, `SELECT q.id, q.title, q.status, q.sent_on, q.decided_on, ${quoteTotal} AS total_cents FROM quotes q
+    WHERE q.project_id = ? ORDER BY q.created_at, q.id`, id(c))));
+
 app.get('/api/quotes/:id', requireAdmin, async (c) => {
   const qid = id(c);
   const q = found(await first(c, `SELECT q.*, ${quoteTotal} AS total_cents FROM quotes q WHERE q.id = ?`, qid));
@@ -197,13 +201,17 @@ async function saveQuote(c: Ctx, qid: number | null, b: any) {
   const status = oneOf(b.status, QUOTE_STATUS, 'draft');
   const fields = [need(b.title, 'What the job is', 200), need(b.customer_name, 'Customer name', 120), str(b.customer_email, 120),
     str(b.customer_phone, 40), status, date(b.sent_on), date(b.decided_on), str(b.notes, 4000), ...extraFields(b)];
+  // the project this quote is for (empty = a new project is made when it's won)
+  const projectId = num(b.project_id);
+  if (projectId) found(await first(c, 'SELECT 1 FROM projects WHERE id = ?', projectId));
   if (qid) {
-    const old = found(await first(c, 'SELECT status FROM quotes WHERE id = ?', qid));
-    if (old.status === 'won' && status !== 'won') bad('This quote already became a project.');
-    await run(c, 'UPDATE quotes SET title = ?, customer_name = ?, customer_email = ?, customer_phone = ?, status = ?, sent_on = ?, decided_on = ?, notes = ?, address = ?, gc_name = ?, gc_phone = ?, gc_email = ? WHERE id = ?', ...fields, qid);
+    const old = found(await first(c, 'SELECT status, project_id FROM quotes WHERE id = ?', qid));
+    if (old.status === 'won' && status !== 'won') bad('This quote was already won.');
+    await run(c, 'UPDATE quotes SET title = ?, customer_name = ?, customer_email = ?, customer_phone = ?, status = ?, sent_on = ?, decided_on = ?, notes = ?, address = ?, gc_name = ?, gc_phone = ?, gc_email = ?, project_id = ? WHERE id = ?',
+      ...fields, old.status === 'won' ? old.project_id : projectId, qid);
   } else {
-    if (status === 'won') bad('Save the quote first, then use "Won: make project".');
-    qid = await insert(c, 'INSERT INTO quotes (title, customer_name, customer_email, customer_phone, status, sent_on, decided_on, notes, address, gc_name, gc_phone, gc_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', ...fields);
+    if (status === 'won') bad('Save the quote first, then mark it won.');
+    qid = await insert(c, 'INSERT INTO quotes (title, customer_name, customer_email, customer_phone, status, sent_on, decided_on, notes, address, gc_name, gc_phone, gc_email, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', ...fields, projectId);
   }
   const lines: any[] = Array.isArray(b.lines) ? b.lines.slice(0, 200) : [];
   const stmts = [db(c).prepare('DELETE FROM quote_lines WHERE quote_id = ?').bind(qid)];
@@ -222,26 +230,35 @@ app.put('/api/quotes/:id', requireAdmin, async (c) => c.json({ id: await saveQuo
 
 app.delete('/api/quotes/:id', requireAdmin, async (c) => {
   const q = found(await first(c, 'SELECT status FROM quotes WHERE id = ?', id(c)));
-  if (q.status === 'won') bad('This quote became a project, so it stays.');
+  if (q.status === 'won') bad('This quote was won, so it stays.');
   await run(c, 'DELETE FROM quotes WHERE id = ?', id(c));
   return c.json({ ok: true });
 });
 
-/** Customer said yes: mark the quote won and make a project. Labor lines become shop tasks, outsourced lines become outsourced tasks. */
+/** Customer said yes: mark the quote won. If it's for a project, its price is added to that project; otherwise a new project is made.
+ *  Labor lines become shop tasks, outsourced lines become outsourced tasks. */
 app.post('/api/quotes/:id/win', requireAdmin, async (c) => {
   const qid = id(c);
   const q = found(await first(c, `SELECT q.*, ${quoteTotal} AS total_cents FROM quotes q WHERE q.id = ?`, qid));
-  if (q.project_id) return c.json({ project_id: q.project_id });
+  if (q.status === 'won') return c.json({ project_id: q.project_id });
   const lines = await all(c, 'SELECT * FROM quote_lines WHERE quote_id = ? ORDER BY sort, id', qid);
-  const pid = await insert(c, `INSERT INTO projects (name, customer_name, customer_email, customer_phone, status, quote_id, price_cents, notes, address, gc_name, gc_phone, gc_email)
-    VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`, q.title, q.customer_name, q.customer_email, q.customer_phone, qid, q.total_cents, q.notes,
-    q.address, q.gc_name, q.gc_phone, q.gc_email);
-  const stmts = lines.filter((l: any) => l.kind === 'labor' || l.kind === 'outsourced').map((l: any, i: number) =>
+  let pid: number, sort0 = 0;
+  const stmts: D1PreparedStatement[] = [];
+  if (q.project_id && (await first(c, 'SELECT 1 FROM projects WHERE id = ?', q.project_id))) {
+    pid = q.project_id;
+    sort0 = (await first(c, 'SELECT COALESCE(MAX(sort), 0) + 1 AS s FROM tasks WHERE project_id = ?', pid)).s;
+    stmts.push(db(c).prepare('UPDATE projects SET price_cents = price_cents + ? WHERE id = ?').bind(q.total_cents, pid));
+  } else {
+    pid = await insert(c, `INSERT INTO projects (name, customer_name, customer_email, customer_phone, status, quote_id, price_cents, notes, address, gc_name, gc_phone, gc_email)
+      VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`, q.title, q.customer_name, q.customer_email, q.customer_phone, qid, q.total_cents, q.notes,
+      q.address, q.gc_name, q.gc_phone, q.gc_email);
+  }
+  stmts.push(...lines.filter((l: any) => l.kind === 'labor' || l.kind === 'outsourced').map((l: any, i: number) =>
     l.kind === 'labor'
       ? db(c).prepare(`INSERT INTO tasks (project_id, name, kind, est_hours, sort) VALUES (?, ?, 'shop', ?, ?)`)
-        .bind(pid, l.description, /^h(ou)?rs?$/i.test(l.unit ?? '') ? l.qty : null, i)
+        .bind(pid, l.description, /^h(ou)?rs?$/i.test(l.unit ?? '') ? l.qty : null, sort0 + i)
       : db(c).prepare(`INSERT INTO tasks (project_id, name, kind, est_cost_cents, sort) VALUES (?, ?, 'outsourced', ?, ?)`)
-        .bind(pid, l.description, Math.round(l.qty * l.unit_price_cents), i));
+        .bind(pid, l.description, Math.round(l.qty * l.unit_price_cents), sort0 + i)));
   stmts.push(db(c).prepare(`UPDATE quotes SET status = 'won', decided_on = COALESCE(decided_on, date('now')), project_id = ? WHERE id = ?`).bind(pid, qid));
   await db(c).batch(stmts);
   return c.json({ project_id: pid });

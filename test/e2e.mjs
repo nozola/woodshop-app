@@ -328,6 +328,43 @@ await test('the project shows what it really cost', async () => {
   await owner.locator('tfoot').getByText('$769.98').waitFor();
 });
 
+await test('a second quote for the same project adds its price and tasks when won', async () => {
+  await owner.goto(`${BASE}/projects/${projectId}`);
+  await owner.getByRole('tab', { name: 'Quotes' }).click();
+  await owner.locator('tr', { hasText: 'Walnut dining table' }).getByText('Won').waitFor();
+  await owner.getByRole('button', { name: 'New quote' }).click();
+  const sp = panel(owner);
+  await sp.locator('input[value="Jordan Smith"]').waitFor(); // customer filled in from the project
+  await sp.locator('option:checked', { hasText: 'Walnut dining table' }).waitFor({ state: 'attached' });
+  assert.equal(await field(sp, 'General contractor').inputValue(), 'Peak Builders');
+  await field(sp, 'What the job is').fill('Matching bench');
+  const line = sp.locator('.line').first();
+  await field(line, 'Description').fill('Build bench');
+  await field(line, 'Qty').fill('6');
+  await line.locator('.unit.pre input').fill('75');
+  await sp.getByRole('button', { name: 'Save' }).click();
+  owner.once('dialog', (d) => d.accept());
+  await sp.getByRole('button', { name: 'Won: add to project' }).click();
+  await owner.getByRole('button', { name: 'Build bench' }).waitFor();
+  await owner.locator('.stat', { hasText: 'Price' }).getByText('$2,800').waitFor(); // 2,350 + 450
+  const projects = (await call(owner, '/api/projects')).json.filter((x) => x.name === 'Matching bench');
+  assert.equal(projects.length, 0, 'made a second project');
+  // the Quotes page dropdown can point a quote at a project too
+  const others = (await call(owner, '/api/projects')).json.find((x) => x.name === 'Kitchen cabinets');
+  await owner.goto(`${BASE}/quotes`);
+  await owner.getByRole('button', { name: 'New quote' }).click();
+  const sp2 = panel(owner);
+  await field(sp2, 'Project').selectOption({ label: 'Kitchen cabinets' });
+  await sp2.locator('input[value="Pat Lee"]').waitFor();
+  await field(sp2, 'What the job is').fill('Pantry unit');
+  await sp2.getByRole('button', { name: 'Save' }).click();
+  await sp2.getByRole('button', { name: 'Won: add to project' }).waitFor();
+  await owner.locator('tr', { hasText: 'Pantry unit' }).getByRole('link', { name: 'Kitchen cabinets' }).waitFor();
+  const q = (await call(owner, '/api/quotes')).json.find((x) => x.title === 'Pantry unit');
+  assert.equal(q.project_id, others.id);
+  await sp2.getByRole('button', { name: 'Close' }).click();
+});
+
 await test('marking a bill paid moves it off the Unpaid list', async () => {
   await owner.locator('.menu').getByRole('link', { name: 'Bills' }).click();
   await owner.getByRole('button', { name: 'Hardwood Co' }).click();
