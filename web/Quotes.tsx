@@ -120,10 +120,12 @@ export function QuotePanel({ id, onClose, onSaved, projectId }: { id: number | n
           </select>
         </Field>
         {!f.project_id && <Field label="Project name" full><input value={f.title} onChange={set('title')} placeholder="Walnut dining table" disabled={won} /></Field>}
-        <Field label="Customer" full><input value={f.customer_name} onChange={set('customer_name')} disabled={won} /></Field>
-        <Field label="Email"><input type="email" value={f.customer_email} onChange={set('customer_email')} disabled={won} /></Field>
-        <Field label="Phone"><input type="tel" value={f.customer_phone} onChange={set('customer_phone')} disabled={won} /></Field>
-        <JobFields f={f} setF={setF} disabled={won} />
+        {!f.project_id && (<>
+          <Field label="Customer" full><input value={f.customer_name} onChange={set('customer_name')} disabled={won} /></Field>
+          <Field label="Email"><input type="email" value={f.customer_email} onChange={set('customer_email')} disabled={won} /></Field>
+          <Field label="Phone"><input type="tel" value={f.customer_phone} onChange={set('customer_phone')} disabled={won} /></Field>
+          <JobFields f={f} setF={setF} disabled={won} />
+        </>)}
         {!won && <Field label="Status" full group><Segmented value={f.status === 'won' ? 'sent' : f.status} options={[['draft', 'Draft'], ['sent', 'Sent'], ['lost', 'Lost']]}
           onChange={(v) => setF({ ...f, status: v, sent_on: v === 'sent' && !f.sent_on ? today() : f.sent_on, decided_on: v === 'lost' && !f.decided_on ? today() : f.decided_on })} /></Field>}
         <Field label="Sent on"><input type="date" value={f.sent_on} onChange={set('sent_on')} disabled={won} /></Field>

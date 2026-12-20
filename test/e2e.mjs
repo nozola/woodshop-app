@@ -334,9 +334,10 @@ await test('a second quote for the same project adds its price and tasks when wo
   await owner.locator('tr', { hasText: 'Walnut dining table' }).getByText('Won').waitFor();
   await owner.getByRole('button', { name: 'New quote' }).click();
   const sp = panel(owner);
-  await sp.locator('input[value="Jordan Smith"]').waitFor(); // customer filled in from the project
   await sp.locator('option:checked', { hasText: 'Walnut dining table · Jordan Smith' }).waitFor({ state: 'attached' });
-  assert.equal(await field(sp, 'General contractor').inputValue(), 'Peak Builders');
+  for (const box of ['Customer', 'Job address', 'General contractor']) {
+    assert.equal(await sp.locator('label.field').filter({ has: owner.locator(`span:text-is("${box}")`) }).count(), 0, `${box} shown for an existing project`);
+  }
   assert.equal(await sp.locator('label.field', { hasText: 'Project name' }).count(), 0, 'name box shown for an existing project');
   const line = sp.locator('.line').first();
   await field(line, 'Description').fill('Build bench');
@@ -355,7 +356,7 @@ await test('a second quote for the same project adds its price and tasks when wo
   await owner.getByRole('button', { name: 'New quote' }).click();
   const sp2 = panel(owner);
   await field(sp2, 'Project').selectOption({ label: 'Kitchen cabinets · Pat Lee' });
-  await sp2.locator('input[value="Pat Lee"]').waitFor();
+  await sp2.locator('label.field', { hasText: 'General contractor' }).waitFor({ state: 'detached' });
   await sp2.getByRole('button', { name: 'Save' }).click();
   await sp2.getByRole('button', { name: 'Won: add to project' }).waitFor();
   await owner.locator('tr', { hasText: 'Pat Lee' }).getByRole('link', { name: 'Kitchen cabinets' }).waitFor();
@@ -422,6 +423,14 @@ await test('phone (390px): pages fit, Menu is at the bottom, side panel is full 
   const sp = await p.locator('.side-panel').boundingBox();
   assert.equal(Math.round(sp.width), 390);
   await noSideScroll(p);
+  // a long project name in the Project list must not stretch the panel past the screen
+  await call(p, '/api/projects', { body: { name: 'New kitchen install with pantry and island', customer_name: 'James and Jany Owen-Richardson' } });
+  await p.reload();
+  await p.getByRole('button', { name: 'New quote' }).click();
+  await p.locator('.side-panel select').first().waitFor();
+  await p.waitForTimeout(500);
+  const fits = await p.locator('.sp-body').evaluate((b) => [...b.querySelectorAll('input, select')].every((x) => x.getBoundingClientRect().right <= window.innerWidth + 1));
+  assert.ok(fits, 'a field runs past the right edge of the phone screen');
   await shot(p, 'phone-quote');
   await ctx.close();
 });

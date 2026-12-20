@@ -201,10 +201,12 @@ async function saveQuote(c: Ctx, qid: number | null, b: any) {
   const status = oneOf(b.status, QUOTE_STATUS, 'draft');
   // the project this quote is for (empty = a new project is made when it's won)
   const projectId = num(b.project_id);
-  const project = projectId ? found(await first(c, 'SELECT name FROM projects WHERE id = ?', projectId)) : null;
+  const project = projectId ? found(await first(c, 'SELECT * FROM projects WHERE id = ?', projectId)) : null;
+  // a quote for an existing project takes that project's customer, contractor and address
+  if (project) for (const k of ['customer_name', 'customer_email', 'customer_phone', 'address', 'gc_name', 'gc_phone', 'gc_email']) b[k] = project[k];
   // a quote for an existing project is named after it; one for a new project needs the new project's name
   const title = str(b.title, 200) ?? project?.name ?? bad('Project name is required.');
-  const fields = [title, need(b.customer_name, 'Customer name', 120), str(b.customer_email, 120),
+  const fields = [title, str(b.customer_name, 120) ?? (project ? '' : bad('Customer name is required.')), str(b.customer_email, 120),
     str(b.customer_phone, 40), status, date(b.sent_on), date(b.decided_on), str(b.notes, 4000), ...extraFields(b)];
   if (qid) {
     const old = found(await first(c, 'SELECT status, project_id FROM quotes WHERE id = ?', qid));
