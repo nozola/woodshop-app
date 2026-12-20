@@ -64,7 +64,7 @@ const PILLS: Record<string, [string, string]> = {
   unpaid: ['warn', 'Unpaid'], overdue: ['bad', 'Overdue'], paid: ['ok', 'Paid'],
   admin: ['accent', 'Owner'], worker: ['', 'Worker'], none: ['bad', 'Turned off'],
   shop: ['', 'In shop'], outsourced: ['warn', 'Sent out'], supplier: ['', 'Supplier'], outside_shop: ['warn', 'Outside shop'],
-  bill: ['info', 'Bought for job'], stock: ['', 'From stock'],
+  bill: ['info', 'Bought for job'], stock: ['', 'From stock'], nonbillable: ['', 'Not billable'],
 };
 export const Pill = ({ s, children }: { s: string; children?: ReactNode }) => <span className={`pill ${PILLS[s]?.[0] ?? ''}`}>{children ?? PILLS[s]?.[1] ?? s}</span>;
 

@@ -275,14 +275,17 @@ const minutesSql = `(julianday(COALESCE(t.ended_at, strftime('%Y-%m-%dT%H:%M:%fZ
 /** What a project has cost so far: people's time, parts, and outside shops. */
 async function projectMoney(c: Ctx, pid: number) {
   const labor = await first(c, `SELECT COALESCE(SUM(${minutesSql}), 0) AS minutes,
-      COALESCE(SUM(${minutesSql} / 60.0 * u.hourly_cost_cents), 0) AS cost FROM time_entries t JOIN users u ON u.id = t.user_id WHERE t.project_id = ?`, pid);
+      COALESCE(SUM(CASE WHEN k.billable = 0 THEN ${minutesSql} ELSE 0 END), 0) AS nonbillable_minutes,
+      COALESCE(SUM(${minutesSql} / 60.0 * u.hourly_cost_cents), 0) AS cost
+    FROM time_entries t JOIN users u ON u.id = t.user_id LEFT JOIN tasks k ON k.id = t.task_id WHERE t.project_id = ?`, pid);
   const bought = await first(c, `SELECT COALESCE(SUM(ROUND(qty * unit_price_cents)), 0) AS c FROM bill_lines WHERE project_id = ? AND task_id IS NULL`, pid);
   const stock = await first(c, `SELECT COALESCE(SUM(ROUND(qty * unit_cost_cents)), 0) AS c FROM parts_used WHERE project_id = ?`, pid);
   const outside = await first(c, `SELECT COALESCE(SUM(CASE WHEN billed > 0 THEN billed ELSE COALESCE(est_cost_cents, 0) END), 0) AS c FROM (
       SELECT k.est_cost_cents, (SELECT COALESCE(SUM(ROUND(qty * unit_price_cents)), 0) FROM bill_lines WHERE task_id = k.id) AS billed
       FROM tasks k WHERE k.project_id = ? AND k.kind = 'outsourced')`, pid);
   const labor_cents = Math.round(labor.cost), parts_cents = bought.c + stock.c, outsourced_cents = outside.c;
-  return { hours: Math.round(labor.minutes / 6) / 10, labor_cents, parts_cents, outsourced_cents, cost_cents: labor_cents + parts_cents + outsourced_cents };
+  // time on not-billable tasks still costs the shop, so it stays in labor; it's only counted separately
+  return { hours: Math.round(labor.minutes / 6) / 10, nonbillable_hours: Math.round(labor.nonbillable_minutes / 6) / 10, labor_cents, parts_cents, outsourced_cents, cost_cents: labor_cents + parts_cents + outsourced_cents };
 }
 
 app.get('/api/projects', async (c) => {
@@ -327,13 +330,14 @@ app.get('/api/projects/:id', async (c) => {
 const taskFields = (b: any) => {
   const kind = oneOf(b.kind, ['shop', 'outsourced'] as const, 'shop');
   return [need(b.name, 'Task name', 200), kind, kind === 'outsourced' ? num(b.supplier_id) : null, num(b.est_hours),
-    kind === 'outsourced' && b.est_cost_cents !== '' && b.est_cost_cents != null ? cents(b.est_cost_cents) : null, oneOf(b.status, ['todo', 'doing', 'done'] as const, 'todo')];
+    kind === 'outsourced' && b.est_cost_cents !== '' && b.est_cost_cents != null ? cents(b.est_cost_cents) : null, oneOf(b.status, ['todo', 'doing', 'done'] as const, 'todo'),
+    b.billable === false || b.billable === 0 ? 0 : 1];
 };
 app.post('/api/projects/:id/tasks', requireAdmin, async (c) => {
   const pid = id(c);
   found(await first(c, 'SELECT 1 FROM projects WHERE id = ?', pid));
   const sort = (await first(c, 'SELECT COALESCE(MAX(sort), 0) + 1 AS s FROM tasks WHERE project_id = ?', pid)).s;
-  return c.json({ id: await insert(c, 'INSERT INTO tasks (project_id, name, kind, supplier_id, est_hours, est_cost_cents, status, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  return c.json({ id: await insert(c, 'INSERT INTO tasks (project_id, name, kind, supplier_id, est_hours, est_cost_cents, status, billable, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     pid, ...taskFields(await body(c)), sort) });
 });
 app.put('/api/tasks/:id', async (c) => {
@@ -343,7 +347,7 @@ app.put('/api/tasks/:id', async (c) => {
     await run(c, 'UPDATE tasks SET status = ? WHERE id = ?', oneOf(b.status, ['todo', 'doing', 'done'] as const, k.status), tid);
     return c.json({ ok: true });
   }
-  await run(c, 'UPDATE tasks SET name = ?, kind = ?, supplier_id = ?, est_hours = ?, est_cost_cents = ?, status = ? WHERE id = ?', ...taskFields({ ...k, ...b }), tid);
+  await run(c, 'UPDATE tasks SET name = ?, kind = ?, supplier_id = ?, est_hours = ?, est_cost_cents = ?, status = ?, billable = ? WHERE id = ?', ...taskFields({ ...k, ...b }), tid);
   return c.json({ ok: true });
 });
 app.delete('/api/tasks/:id', requireAdmin, async (c) => {

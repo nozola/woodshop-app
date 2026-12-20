@@ -7,11 +7,11 @@ import { JobFields, jobInfo, mapsLink } from './JobFields';
 import { QuotePanel } from './Quotes';
 import { shrinkPhoto } from './shrink';
 
-interface Money { hours: number; labor_cents: number; parts_cents: number; outsourced_cents: number; cost_cents: number }
+interface Money { hours: number; nonbillable_hours: number; labor_cents: number; parts_cents: number; outsourced_cents: number; cost_cents: number }
 interface ProjectRow extends Partial<Money> { id: number; name: string; customer_name: string | null; gc_name: string | null; status: string; due_on: string | null; price_cents?: number;
   task_count: number; tasks_done: number; photo_count: number }
 interface Task { id: number; name: string; kind: 'shop' | 'outsourced'; supplier_id: number | null; supplier_name: string | null; est_hours: number | null;
-  est_cost_cents?: number | null; billed_cents?: number; status: 'todo' | 'doing' | 'done'; hours: number }
+  est_cost_cents?: number | null; billed_cents?: number; status: 'todo' | 'doing' | 'done'; hours: number; billable: number }
 interface Project { id: number; name: string; customer_name: string | null; customer_email: string | null; customer_phone: string | null; status: string;
   address: string | null; gc_name: string | null; gc_phone?: string | null; gc_email?: string | null;
   price_cents?: number; due_on: string | null; notes: string | null; quote_id: number | null; tasks: Task[]; money?: Money }
@@ -131,7 +131,7 @@ export function ProjectPage({ id, me }: { id: number; me: Me }) {
           <div className="stat"><div className="label">Left</div><div className={`value ${left < 0 ? 'bad' : 'good'}`}>{money(left, { whole: true })}</div>
             <div className="sub">{p.price_cents ? `${Math.round((left / p.price_cents) * 100)}% of price` : ''}</div></div>
           <div className="stat"><div className="label">Hours</div><div className="value">{m.hours.toFixed(1)}</div>
-            <div className="sub">Planned {p.tasks.reduce((s, t) => s + (t.est_hours ?? 0), 0).toFixed(1)}</div></div>
+            <div className="sub">{m.nonbillable_hours > 0 && <>{m.nonbillable_hours.toFixed(1)} not billable · </>}Planned {p.tasks.reduce((s, t) => s + (t.est_hours ?? 0), 0).toFixed(1)}</div></div>
         </div>
       )}
 
@@ -175,7 +175,7 @@ function TasksTab({ p, admin, reload }: { p: Project; admin: boolean; reload: ()
                 <tr key={t.id}>
                   <td>
                     {admin ? <button className="link" onClick={() => setEdit(t)}>{t.name}</button> : t.name}
-                    <span className="sub">{t.kind === 'outsourced' ? <><Pill s="outsourced" /> {t.supplier_name ?? 'Outside shop not picked'}</> : 'In shop'}</span>
+                    <span className="sub">{t.kind === 'outsourced' ? <><Pill s="outsourced" /> {t.supplier_name ?? 'Outside shop not picked'}</> : 'In shop'}{!t.billable && <> <Pill s="nonbillable" /></>}</span>
                   </td>
                   <td className="num">{t.kind === 'shop' ? <>{t.hours.toFixed(1)}{t.est_hours != null && <span className="sub">of {t.est_hours}</span>}</> : '–'}</td>
                   {admin && <td className="num hide-phone">{t.kind === 'outsourced' ? <>{money(t.billed_cents || t.est_cost_cents)}<span className="sub">{t.billed_cents ? 'billed' : t.est_cost_cents != null ? 'expected' : ''}</span></> : ''}</td>}
@@ -193,7 +193,8 @@ function TasksTab({ p, admin, reload }: { p: Project; admin: boolean; reload: ()
 
 function TaskPanel({ projectId, task, onClose, onSaved }: { projectId: number; task: Partial<Task>; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState({ name: task.name ?? '', kind: task.kind ?? 'shop', supplier_id: task.supplier_id ? String(task.supplier_id) : '',
-    est_hours: task.est_hours != null ? String(task.est_hours) : '', est_cost_cents: task.est_cost_cents ?? null as number | null, status: task.status ?? 'todo' });
+    est_hours: task.est_hours != null ? String(task.est_hours) : '', est_cost_cents: task.est_cost_cents ?? null as number | null, status: task.status ?? 'todo',
+    billable: task.billable === undefined ? true : !!task.billable });
   const shops = useLoad(() => api<{ id: number; name: string; kind: string }[]>('/api/suppliers'));
   const { busy, error, run } = useBusy();
   const save = () => run(async () => {
@@ -211,6 +212,10 @@ function TaskPanel({ projectId, task, onClose, onSaved }: { projectId: number; t
         <Field label="Who does it" full group>
           <Segmented value={f.kind} onChange={(v) => setF({ ...f, kind: v })} options={[['shop', 'We do it'], ['outsourced', 'Sent out']]} />
         </Field>
+        <div className="field full">
+          <label className="switch-row"><input type="checkbox" className="switch" checked={f.billable} onChange={(e) => setF({ ...f, billable: e.target.checked })} /> Billable to the customer</label>
+          <span className="hint">Turn off for things like team meetings. Their time still counts toward what the job costs.</span>
+        </div>
         {f.kind === 'shop' ? (
           <Field label="Planned hours"><span className="unit" data-unit="hrs"><input inputMode="decimal" value={f.est_hours} onChange={(e) => setF({ ...f, est_hours: e.target.value })} /></span></Field>
         ) : (<>

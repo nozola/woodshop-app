@@ -350,6 +350,33 @@ await test('the project shows what it really cost', async () => {
   await owner.locator('tfoot').getByText('$769.98').waitFor();
 });
 
+await test('a task can be not billable; its time still counts toward job cost', async () => {
+  await owner.goto(`${BASE}/projects/${projectId}`);
+  await owner.getByRole('button', { name: 'Add task' }).click();
+  const sp = panel(owner);
+  const sw = sp.getByRole('checkbox', { name: 'Billable to the customer' });
+  assert.equal(await sw.isChecked(), true, 'new tasks should start billable');
+  await field(sp, 'Task').fill('Discuss ideas with team');
+  await sw.uncheck();
+  await sp.getByRole('button', { name: 'Save' }).click();
+  await owner.locator('tr', { hasText: 'Discuss ideas with team' }).getByText('Not billable').waitFor();
+  assert.equal(await owner.locator('tr', { hasText: 'Mill and glue up top' }).getByText('Not billable').count(), 0);
+  const before = (await call(owner, `/api/projects/${projectId}`)).json;
+  const task = before.tasks.find((k) => k.name === 'Discuss ideas with team');
+  assert.equal(task.billable, 0);
+  await call(owner, '/api/time', { body: { project_id: projectId, task_id: task.id, started_at: '2026-12-02T15:00:00Z', ended_at: '2026-12-02T16:00:00Z' } });
+  const after = (await call(owner, `/api/projects/${projectId}`)).json;
+  assert.equal(after.money.nonbillable_hours, 1);
+  assert.equal(after.money.labor_cents - before.money.labor_cents, 4000, 'not-billable time left out of job cost');
+  await owner.reload();
+  await owner.locator('.stat', { hasText: 'Hours' }).getByText('1.0 not billable').waitFor();
+  // turning it back on
+  await owner.getByRole('button', { name: 'Discuss ideas with team' }).click();
+  await panel(owner).getByRole('checkbox', { name: 'Billable to the customer' }).check();
+  await panel(owner).getByRole('button', { name: 'Save' }).click();
+  await owner.locator('tr', { hasText: 'Discuss ideas with team' }).getByText('Not billable').waitFor({ state: 'detached' });
+});
+
 await test('a second quote for the same project adds its price and tasks when won', async () => {
   await owner.goto(`${BASE}/projects/${projectId}`);
   await owner.getByRole('tab', { name: 'Quotes' }).click();
