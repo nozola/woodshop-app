@@ -259,9 +259,31 @@ await test('the worker adds a part from stock and a photo to the project', async
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   await sp.locator('input[type=file]').setInputFiles({ name: 'legs.png', mimeType: 'image/png', buffer: png });
   await field(sp, 'Caption (optional)').fill('Leg measurements');
-  await sp.getByRole('button', { name: 'Upload' }).click();
+  await sp.getByRole('button', { name: 'Upload', exact: true }).click();
   await worker.locator('.photo', { hasText: 'Leg measurements' }).waitFor();
-  const img = await worker.locator('.photo img').first().evaluate((i) => new Promise((ok) => (i.complete ? ok(i.naturalWidth) : (i.onload = () => ok(i.naturalWidth)))));
+  // a big photo is made smaller before it uploads
+  const big = await worker.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = 4000; c.height = 3000;
+    const x = c.getContext('2d'), d = x.createImageData(4000, 3000);
+    for (let i = 0; i < d.data.length; i += 4) { const v = (i / 4) % 4000; const n = Math.random() * 40; d.data[i] = (v / 16 + n) % 256; d.data[i + 1] = (i / 64000 + n) % 256; d.data[i + 2] = 120 + n; d.data[i + 3] = 255; } // photo-like: smooth colors plus grain
+    x.putImageData(d, 0, 0);
+    const b = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+    const bytes = new Uint8Array(await b.arrayBuffer()); let s = ''; for (const n of bytes) s += String.fromCharCode(n);
+    return btoa(s);
+  });
+  const bigBuf = Buffer.from(big, 'base64');
+  await worker.getByRole('button', { name: 'Add photos' }).click();
+  sp = panel(worker);
+  await sp.locator('input[type=file]').setInputFiles({ name: 'board.png', mimeType: 'image/png', buffer: bigBuf });
+  await field(sp, 'Caption (optional)').fill('Board layout');
+  await sp.getByRole('button', { name: 'Upload', exact: true }).click();
+  await worker.locator('.photo', { hasText: 'Board layout' }).waitFor();
+  const stored = (await call(worker, `/api/projects/${projectId}/photos`)).json.find((x) => x.caption === 'Board layout');
+  assert.equal(stored.content_type, 'image/jpeg');
+  assert.ok(stored.size < bigBuf.length / 3, `not made smaller: ${bigBuf.length} -> ${stored.size}`);
+  const dims = await worker.locator('.photo', { hasText: 'Board layout' }).locator('img').evaluate((i) => new Promise((ok) => { const f = () => ok([i.naturalWidth, i.naturalHeight]); i.complete ? f() : (i.onload = f); }));
+  assert.deepEqual(dims, [2560, 1920]);
+  const img = await worker.locator('.photo', { hasText: 'Leg measurements' }).locator('img').evaluate((i) => new Promise((ok) => (i.complete ? ok(i.naturalWidth) : (i.onload = () => ok(i.naturalWidth)))));
   assert.equal(img, 1, 'photo did not load');
   // other file types are refused
   const form = await worker.evaluate(async (pid) => {

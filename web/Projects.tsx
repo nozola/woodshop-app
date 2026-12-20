@@ -5,6 +5,7 @@ import { Link, navigate } from './App';
 import { EntryPanel, type Entry } from './Time';
 import { JobFields, jobInfo, mapsLink } from './JobFields';
 import { QuotePanel } from './Quotes';
+import { shrinkPhoto } from './shrink';
 
 interface Money { hours: number; labor_cents: number; parts_cents: number; outsourced_cents: number; cost_cents: number }
 interface ProjectRow extends Partial<Money> { id: number; name: string; customer_name: string | null; gc_name: string | null; status: string; due_on: string | null; price_cents?: number;
@@ -400,9 +401,12 @@ function UploadPanel({ base, onClose, onSaved }: { base: string; onClose: () => 
   const [files, setFiles] = useState<File[]>([]);
   const [caption, setCaption] = useState('');
   const [done, setDone] = useState(0);
+  const [saved, setSaved] = useState(0); // bytes saved by shrinking, for the note while uploading
   const { busy, error, run } = useBusy();
   const save = () => run(async () => {
-    for (const [i, file] of files.entries()) {
+    for (const [i, original] of files.entries()) {
+      const file = await shrinkPhoto(original);
+      setSaved((s) => s + original.size - file.size);
       const form = new FormData();
       form.append('file', file);
       if (caption) form.append('caption', files.length > 1 ? `${caption} (${i + 1})` : caption);
@@ -414,10 +418,10 @@ function UploadPanel({ base, onClose, onSaved }: { base: string; onClose: () => 
   return (
     <SidePanel title="Add photos" onClose={onClose}
       footer={<><button className="btn primary" disabled={busy || !files.length} onClick={save}>{busy ? `Uploading ${done + 1} of ${files.length}...` : 'Upload'}</button><button className="btn" onClick={onClose}>Cancel</button></>}>
-      <Field label="Photos or PDFs" hint="On a phone you can take a picture right here. Up to 15 MB each.">
+      <Field label="Photos or PDFs" hint="On a phone you can take a picture right here. Big photos are made smaller before they upload.">
         <input type="file" accept="image/*,application/pdf" multiple onChange={(e) => setFiles([...(e.target.files ?? [])])} />
       </Field>
-      {files.length > 0 && <div className="muted small">{files.length} file{files.length > 1 ? 's' : ''} picked</div>}
+      {files.length > 0 && <div className="muted small">{files.length} file{files.length > 1 ? 's' : ''} picked{busy && saved > 1024 * 1024 ? ` · ${(saved / 1024 / 1024).toFixed(1)} MB smaller` : ''}</div>}
       <Field label="Caption (optional)"><input value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Leg measurements, customer sketch..." /></Field>
       {error && <div className="error">{error}</div>}
     </SidePanel>
