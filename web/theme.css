@@ -25,6 +25,7 @@
   font-size: 14.5px; line-height: 1.5; color: var(--text); background: var(--bg);
 }
 * { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; -webkit-font-smoothing: antialiased; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
@@ -213,6 +214,8 @@ input[type='file'] { padding: 7px; }
 /* ----- phones ----- */
 .only-phone { display: none !important; }
 @media (max-width: 760px) {
+  /* iPhones zoom in on any field smaller than 16px when it's tapped, and stay zoomed. 16px stops that. */
+  input, select, textarea { font-size: 16px; }
   .shell { flex-direction: column; }
   .menu { position: fixed; top: auto; bottom: 0; left: 0; right: 0; height: auto; width: auto; flex-direction: row; padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
     border-right: 0; border-top: 1px solid var(--border); z-index: 40; }

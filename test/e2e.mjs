@@ -432,6 +432,9 @@ await test('phone (390px): pages fit, Menu is at the bottom, side panel is full 
     await p.waitForTimeout(150);
     await noSideScroll(p);
   }
+  // fields must be at least 16px on phones, or iPhones zoom in when one is tapped
+  const small = await p.evaluate(() => [...document.querySelectorAll('input, select, textarea')].filter((x) => parseFloat(getComputedStyle(x).fontSize) < 16).length);
+  assert.equal(small, 0, 'a field is smaller than 16px on a phone');
   const box = await p.locator('.menu').boundingBox();
   assert.ok(box.y > 700, 'menu is not at the bottom');
   await p.goto(`${BASE}/projects/${projectId}`);

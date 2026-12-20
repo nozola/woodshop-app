@@ -333,7 +333,7 @@ function PartUsedPanel({ projectId, admin, onClose, onSaved }: { projectId: numb
       footer={<><button className="btn primary" disabled={busy || !f.description} onClick={save}>Save</button><button className="btn" onClick={onClose}>Cancel</button></>}>
       {!part ? (
         <Field label="Find a part" hint="Search your suppliers' parts, or just type what it is below.">
-          <input value={q} onChange={(e) => { setQ(e.target.value); setF({ ...f, description: e.target.value }); }} placeholder="Walnut, screws, finish..." autoFocus />
+          <input value={q} onChange={(e) => { setQ(e.target.value); setF({ ...f, description: e.target.value }); }} placeholder="Walnut, screws, finish..." />
         </Field>
       ) : (
         <div className="notice">{part.name} · {part.supplier_name} <button className="link" style={{ marginLeft: 8 }} onClick={() => { setPart(null); }}>Change</button></div>
