@@ -22,7 +22,8 @@
   ],
   "vars": {
     "APP_NAME": "Greenhaven Studios",
-    "DEV_LOGIN": "false"
-    // Secrets (set in Cloudflare, never here): SESSION_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ADMIN_EMAILS
+    "DEV_LOGIN": "false",
+    "ADMIN_EMAILS": "nozola@gmail.com" // owners on first sign-in (comma-separated)
+    // Secrets (set in Cloudflare, never here): SESSION_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
   }
 }

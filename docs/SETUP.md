@@ -28,7 +28,8 @@ About 30 minutes, once. You need a Cloudflare account (free plan is fine) and a 
 Workers & Pages > greenhaven-shop > Settings > Variables and Secrets. Add these as **Secret**:
 - `SESSION_SECRET`: any long random text (40+ characters)
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: from step 2
-- `ADMIN_EMAILS`: your Google email (comma-separated for more than one). These people become owners on their first sign-in.
+
+Owners are listed in `ADMIN_EMAILS` in `wrangler.jsonc`: they become owners on their first sign-in.
 
 ## 4. First sign-in
 Open the app, sign in with Google, go to **Team** and add your workers' Google emails and their cost per hour.
