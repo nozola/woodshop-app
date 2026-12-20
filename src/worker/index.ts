@@ -455,7 +455,7 @@ const timeSelect = `SELECT t.id, t.user_id, u.name AS user_name, u.email AS user
 
 /** Projects and their in-shop tasks that time can go on. */
 app.get('/api/time/options', async (c) => {
-  const projects = await all(c, `SELECT id, name, status FROM projects WHERE status IN ('active', 'planned') ORDER BY name`);
+  const projects = await all(c, `SELECT id, name, status, customer_name FROM projects WHERE status IN ('active', 'planned') ORDER BY name`);
   const tasks = await all(c, `SELECT k.id, k.project_id, k.name, k.status FROM tasks k JOIN projects p ON p.id = k.project_id
     WHERE p.status IN ('active', 'planned') AND k.kind = 'shop' ORDER BY k.sort, k.id`);
   return c.json(projects.map((p: any) => ({ ...p, tasks: tasks.filter((k: any) => k.project_id === p.id) })));

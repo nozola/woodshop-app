@@ -241,7 +241,7 @@ function TimeTab({ p, me, reload }: { p: Project; me: Me; reload: () => void }) 
   const [edit, setEdit] = useState<Partial<Entry> | null>(null);
   const byPerson = new Map<string, number>();
   (data ?? []).forEach((e) => byPerson.set(e.user_name ?? e.user_email, (byPerson.get(e.user_name ?? e.user_email) ?? 0) + e.minutes));
-  const opt = { id: p.id, name: p.name, tasks: p.tasks.filter((t) => t.kind === 'shop').map((t) => ({ id: t.id, name: t.name, status: t.status })) };
+  const opt = { id: p.id, name: p.name, customer_name: p.customer_name, tasks: p.tasks.filter((t) => t.kind === 'shop').map((t) => ({ id: t.id, name: t.name, status: t.status })) };
   return (
     <>
       {byPerson.size > 0 && (

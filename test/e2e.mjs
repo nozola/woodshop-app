@@ -202,7 +202,7 @@ await test('a worker signs in, sees only Time and Projects, and no money', async
 });
 
 await test('the worker starts and stops a timer on a task', async () => {
-  await field(worker, 'Project').selectOption({ label: 'Walnut dining table' });
+  await field(worker, 'Project').selectOption({ label: 'Walnut dining table · Jordan Smith' });
   await field(worker, 'Task').selectOption({ label: 'Mill and glue up top' });
   await worker.getByRole('button', { name: 'Start' }).click();
   await worker.getByText('Clocked in since').waitFor();
@@ -222,7 +222,7 @@ await test('the worker starts and stops a timer on a task', async () => {
 await test('the worker adds time after the fact and can only see their own', async () => {
   await worker.getByRole('button', { name: 'Add time' }).click();
   const sp = panel(worker);
-  await field(sp, 'Project').selectOption({ label: 'Walnut dining table' });
+  await field(sp, 'Project').selectOption({ label: 'Walnut dining table · Jordan Smith' });
   await field(sp, 'Task').selectOption({ label: 'Mill and glue up top' });
   const d = new Date(); const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   await field(sp, 'Start').fill(`${day}T06:00`);

@@ -3,9 +3,12 @@ import { addDays, api, dateFmt, dayFmt, hm, hours, localDate, startOfWeek, timeF
 import { Field, Segmented, SidePanel, useBusy, useLoad } from './ui';
 import { Link, signOut } from './App';
 
+/** "Kitchen cabinets · Pat Lee", so two jobs with the same name can be told apart */
+const projectLabel = (p: Option) => (p.customer_name ? `${p.name} · ${p.customer_name}` : p.name);
+
 export interface Entry { id: number; user_id: number; user_name: string | null; user_email: string; project_id: number; project_name: string;
   task_id: number | null; task_name: string | null; started_at: string; ended_at: string | null; note: string | null; minutes: number }
-interface Option { id: number; name: string; tasks: { id: number; name: string; status: string }[] }
+interface Option { id: number; name: string; customer_name?: string | null; tasks: { id: number; name: string; status: string }[] }
 
 export function TimePage({ me }: { me: Me }) {
   const admin = me.role === 'admin';
@@ -132,7 +135,7 @@ function Clock({ options, current: cur, onChange }: { options: Option[]; current
         <Field label="Project">
           <select value={projectId} onChange={(e) => { setProjectId(e.target.value); setTaskId(''); }}>
             <option value="">Pick a project</option>
-            {options.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {options.map((p) => <option key={p.id} value={p.id}>{projectLabel(p)}</option>)}
           </select>
         </Field>
         <Field label="Task">
@@ -193,7 +196,7 @@ export function EntryPanel({ me, entry, options, users, onClose, onSaved, fixedP
         <Field label="Project" full>
           <select value={f.project_id} onChange={set('project_id')} disabled={!!fixedProject}>
             <option value="">Pick a project</option>
-            {projectList.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {projectList.map((p) => <option key={p.id} value={p.id}>{projectLabel(p)}</option>)}
           </select>
         </Field>
         <Field label="Task" full>
