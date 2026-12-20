@@ -38,9 +38,8 @@ h1, h2, h3 { margin: 0; }
 .shell { display: flex; min-height: 100vh; }
 .menu { width: var(--menu-w); flex: none; background: var(--surface); border-right: 1px solid var(--border);
   display: flex; flex-direction: column; padding: 16px 12px; position: sticky; top: 0; height: 100vh; }
-.logo { display: flex; align-items: center; gap: 10px; padding: 4px 8px 18px; color: var(--brand); font-weight: 700; line-height: 1.15; }
-.logo img { width: 34px; height: 34px; }
-.logo small { display: block; font-weight: 500; color: var(--text-muted); font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; }
+.logo { padding: 2px 8px 18px; }
+.logo img { display: block; width: 150px; max-width: 100%; height: auto; }
 .menu nav { display: flex; flex-direction: column; gap: 2px; }
 .menu-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: var(--radius); color: var(--text);
   font-weight: 500; text-decoration: none !important; }
@@ -206,7 +205,7 @@ input[type='file'] { padding: 7px; }
 /* ----- sign in ----- */
 .signin { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
 .signin .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow); padding: 34px 30px; width: 100%; max-width: 380px; text-align: center; display: flex; flex-direction: column; gap: 16px; align-items: center; }
-.signin img { width: 64px; height: 64px; }
+.signin .signin-logo { width: 170px; height: auto; margin-bottom: 4px; }
 .signin h1 { color: var(--brand); font-size: 1.4rem; }
 .gbtn { display: inline-flex; align-items: center; gap: 10px; border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 10px 18px; font-weight: 600; color: var(--text); background: #fff; text-decoration: none !important; }
 .gbtn:hover { background: var(--surface-2); }

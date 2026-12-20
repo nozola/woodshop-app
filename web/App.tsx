@@ -39,8 +39,7 @@ function SignIn({ appName }: { appName: string }) {
   return (
     <div className="signin">
       <div className="card">
-        <img src="/favicon.svg" alt="" />
-        <h1>{appName}</h1>
+        <img className="signin-logo" src="/logo-stacked.png" alt={appName} />
         <p className="muted" style={{ margin: 0 }}>Sign in with your Google account.</p>
         {err && <div className="error">{err}</div>}
         <a className="gbtn" href="/auth/google">
@@ -86,7 +85,7 @@ function Shell({ me, appName }: { me: Me; appName: string }) {
   return (
     <div className="shell">
       <aside className="menu">
-        <div className="logo"><img src="/favicon.svg" alt="" /><div>{appName.split(' ')[0]}<small>{appName.split(' ').slice(1).join(' ') || 'Studios'}</small></div></div>
+        <div className="logo"><img src="/logo-lockup.png" alt={appName} /></div>
         <nav aria-label="Menu">
           {items.map((m) => (
             <Link key={m.path} to={m.path} className={`menu-item${current === m.path || (current === '/' && m.path === home) ? ' on' : ''}`}><Icon name={m.icon} /><span>{m.label}</span></Link>
