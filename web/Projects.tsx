@@ -3,13 +3,15 @@ import { api, dateFmt, hm, hours, money, qtyFmt, today, type Me } from './api';
 import { Field, Icon, MoneyInput, Pill, Segmented, SidePanel, Tabs, useBusy, useLoad } from './ui';
 import { Link, navigate } from './App';
 import { EntryPanel, type Entry } from './Time';
+import { JobFields, jobInfo, mapsLink } from './JobFields';
 
 interface Money { hours: number; labor_cents: number; parts_cents: number; outsourced_cents: number; cost_cents: number }
-interface ProjectRow extends Partial<Money> { id: number; name: string; customer_name: string | null; status: string; due_on: string | null; price_cents?: number;
+interface ProjectRow extends Partial<Money> { id: number; name: string; customer_name: string | null; gc_name: string | null; status: string; due_on: string | null; price_cents?: number;
   task_count: number; tasks_done: number; photo_count: number }
 interface Task { id: number; name: string; kind: 'shop' | 'outsourced'; supplier_id: number | null; supplier_name: string | null; est_hours: number | null;
   est_cost_cents?: number | null; billed_cents?: number; status: 'todo' | 'doing' | 'done'; hours: number }
 interface Project { id: number; name: string; customer_name: string | null; customer_email: string | null; customer_phone: string | null; status: string;
+  address: string | null; gc_name: string | null; gc_phone?: string | null; gc_email?: string | null;
   price_cents?: number; due_on: string | null; notes: string | null; quote_id: number | null; tasks: Task[]; money?: Money }
 
 const STATUS: [string, string][] = [['active', 'Active'], ['planned', 'Planned'], ['on_hold', 'On hold'], ['done', 'Done']];
@@ -41,7 +43,7 @@ export function ProjectsPage({ me }: { me: Me }) {
               <tbody>
                 {rows.map((p) => (
                   <tr key={p.id} className="click" onClick={() => navigate(`/projects/${p.id}`)}>
-                    <td><Link to={`/projects/${p.id}`}>{p.name}</Link><span className="sub">{p.customer_name}{tab === 'all' && <> · <Pill s={p.status} /></>}</span></td>
+                    <td><Link to={`/projects/${p.id}`}>{p.name}</Link><span className="sub">{[p.customer_name, p.gc_name && `via ${p.gc_name}`].filter(Boolean).join(' · ')}{tab === 'all' && <> · <Pill s={p.status} /></>}</span></td>
                     <td className="hide-phone">{dateFmt(p.due_on)}</td>
                     <td className="num">{p.tasks_done}/{p.task_count}</td>
                     <td className="num">{p.hours != null ? p.hours.toFixed(1) : '–'}</td>
@@ -66,6 +68,7 @@ function ProjectPanel({ project, onClose, onSaved }: { project?: Project; onClos
   const [f, setF] = useState({
     name: project?.name ?? '', customer_name: project?.customer_name ?? '', customer_email: project?.customer_email ?? '', customer_phone: project?.customer_phone ?? '',
     status: project?.status ?? 'active', price_cents: project?.price_cents ?? 0 as number | null, due_on: project?.due_on ?? '', notes: project?.notes ?? '',
+    ...jobInfo(project),
   });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const { busy, error, run } = useBusy();
@@ -82,6 +85,7 @@ function ProjectPanel({ project, onClose, onSaved }: { project?: Project; onClos
         <Field label="Customer" full><input value={f.customer_name} onChange={set('customer_name')} /></Field>
         <Field label="Email"><input type="email" value={f.customer_email} onChange={set('customer_email')} /></Field>
         <Field label="Phone"><input type="tel" value={f.customer_phone} onChange={set('customer_phone')} /></Field>
+        <JobFields f={f} setF={setF} />
         <Field label="Price to customer"><MoneyInput cents={f.price_cents} onChange={(c) => setF({ ...f, price_cents: c })} /></Field>
         <Field label="Due"><input type="date" value={f.due_on} onChange={set('due_on')} /></Field>
         <Field label="Notes" full><textarea value={f.notes} onChange={set('notes')} /></Field>
@@ -124,10 +128,12 @@ export function ProjectPage({ id, me }: { id: number; me: Me }) {
         </div>
       )}
 
-      {(p.customer_name || p.due_on || p.notes) && (
+      {(p.customer_name || p.gc_name || p.address || p.due_on || p.notes) && (
         <section className="block">
           <dl className="kv">
             {p.customer_name && <><dt>Customer</dt><dd>{p.customer_name}{admin && [p.customer_phone, p.customer_email].filter(Boolean).map((x) => ` · ${x}`)}</dd></>}
+            {p.gc_name && <><dt>Contractor</dt><dd>{p.gc_name}{admin && [p.gc_phone, p.gc_email].filter(Boolean).map((x) => ` · ${x}`)}</dd></>}
+            {p.address && <><dt>Address</dt><dd>{p.address} · <a href={mapsLink(p.address)} target="_blank" rel="noreferrer">Map</a></dd></>}
             {p.due_on && <><dt>Due</dt><dd>{dateFmt(p.due_on)}</dd></>}
             {p.notes && <><dt>Notes</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{p.notes}</dd></>}
           </dl>

@@ -165,6 +165,17 @@ app.get('/api/parts', async (c) => {
   return c.json(rows);
 });
 
+// ---------- job address and general contractor (shared by quotes and projects) ----------
+const extraFields = (b: any) => [str(b.address, 300), str(b.gc_name, 120), str(b.gc_phone, 40), str(b.gc_email, 120)];
+
+/** General contractors used before, newest first, with the phone and email they had last time. */
+app.get('/api/contractors', requireAdmin, async (c) =>
+  c.json(await all(c, `SELECT gc_name AS name, gc_phone AS phone, gc_email AS email FROM (
+      SELECT gc_name, gc_phone, gc_email, created_at, ROW_NUMBER() OVER (PARTITION BY lower(gc_name) ORDER BY created_at DESC, id DESC) AS rn
+      FROM (SELECT id, gc_name, gc_phone, gc_email, created_at FROM projects WHERE gc_name IS NOT NULL
+            UNION ALL SELECT id, gc_name, gc_phone, gc_email, created_at FROM quotes WHERE gc_name IS NOT NULL))
+    WHERE rn = 1 ORDER BY lower(name)`)));
+
 // ---------- quotes ----------
 const quoteTotal = `(SELECT COALESCE(SUM(ROUND(qty * unit_price_cents)), 0) FROM quote_lines WHERE quote_id = q.id)`;
 
@@ -185,14 +196,14 @@ const LINE_KIND = ['labor', 'material', 'outsourced', 'other'] as const;
 async function saveQuote(c: Ctx, qid: number | null, b: any) {
   const status = oneOf(b.status, QUOTE_STATUS, 'draft');
   const fields = [need(b.title, 'What the job is', 200), need(b.customer_name, 'Customer name', 120), str(b.customer_email, 120),
-    str(b.customer_phone, 40), status, date(b.sent_on), date(b.decided_on), str(b.notes, 4000)];
+    str(b.customer_phone, 40), status, date(b.sent_on), date(b.decided_on), str(b.notes, 4000), ...extraFields(b)];
   if (qid) {
     const old = found(await first(c, 'SELECT status FROM quotes WHERE id = ?', qid));
     if (old.status === 'won' && status !== 'won') bad('This quote already became a project.');
-    await run(c, 'UPDATE quotes SET title = ?, customer_name = ?, customer_email = ?, customer_phone = ?, status = ?, sent_on = ?, decided_on = ?, notes = ? WHERE id = ?', ...fields, qid);
+    await run(c, 'UPDATE quotes SET title = ?, customer_name = ?, customer_email = ?, customer_phone = ?, status = ?, sent_on = ?, decided_on = ?, notes = ?, address = ?, gc_name = ?, gc_phone = ?, gc_email = ? WHERE id = ?', ...fields, qid);
   } else {
     if (status === 'won') bad('Save the quote first, then use "Won: make project".');
-    qid = await insert(c, 'INSERT INTO quotes (title, customer_name, customer_email, customer_phone, status, sent_on, decided_on, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', ...fields);
+    qid = await insert(c, 'INSERT INTO quotes (title, customer_name, customer_email, customer_phone, status, sent_on, decided_on, notes, address, gc_name, gc_phone, gc_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', ...fields);
   }
   const lines: any[] = Array.isArray(b.lines) ? b.lines.slice(0, 200) : [];
   const stmts = [db(c).prepare('DELETE FROM quote_lines WHERE quote_id = ?').bind(qid)];
@@ -222,8 +233,9 @@ app.post('/api/quotes/:id/win', requireAdmin, async (c) => {
   const q = found(await first(c, `SELECT q.*, ${quoteTotal} AS total_cents FROM quotes q WHERE q.id = ?`, qid));
   if (q.project_id) return c.json({ project_id: q.project_id });
   const lines = await all(c, 'SELECT * FROM quote_lines WHERE quote_id = ? ORDER BY sort, id', qid);
-  const pid = await insert(c, `INSERT INTO projects (name, customer_name, customer_email, customer_phone, status, quote_id, price_cents, notes)
-    VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`, q.title, q.customer_name, q.customer_email, q.customer_phone, qid, q.total_cents, q.notes);
+  const pid = await insert(c, `INSERT INTO projects (name, customer_name, customer_email, customer_phone, status, quote_id, price_cents, notes, address, gc_name, gc_phone, gc_email)
+    VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`, q.title, q.customer_name, q.customer_email, q.customer_phone, qid, q.total_cents, q.notes,
+    q.address, q.gc_name, q.gc_phone, q.gc_email);
   const stmts = lines.filter((l: any) => l.kind === 'labor' || l.kind === 'outsourced').map((l: any, i: number) =>
     l.kind === 'labor'
       ? db(c).prepare(`INSERT INTO tasks (project_id, name, kind, est_hours, sort) VALUES (?, ?, 'shop', ?, ?)`)
@@ -253,7 +265,7 @@ async function projectMoney(c: Ctx, pid: number) {
 }
 
 app.get('/api/projects', async (c) => {
-  const rows = await all(c, `SELECT p.id, p.name, p.customer_name, p.status, p.due_on, p.price_cents, p.created_at,
+  const rows = await all(c, `SELECT p.id, p.name, p.customer_name, p.gc_name, p.status, p.due_on, p.price_cents, p.created_at,
       (SELECT COUNT(*) FROM tasks k WHERE k.project_id = p.id) AS task_count,
       (SELECT COUNT(*) FROM tasks k WHERE k.project_id = p.id AND k.status = 'done') AS tasks_done,
       (SELECT COUNT(*) FROM photos f WHERE f.project_id = p.id) AS photo_count
@@ -264,16 +276,16 @@ app.get('/api/projects', async (c) => {
 });
 
 const projectFields = (b: any) => [need(b.name, 'Project name', 200), str(b.customer_name, 120), str(b.customer_email, 120), str(b.customer_phone, 40),
-  oneOf(b.status, PROJECT_STATUS, 'active'), cents(b.price_cents), date(b.due_on), str(b.notes, 4000)];
+  oneOf(b.status, PROJECT_STATUS, 'active'), cents(b.price_cents), date(b.due_on), str(b.notes, 4000), ...extraFields(b)];
 
 app.post('/api/projects', requireAdmin, async (c) => c.json({ id: await insert(c,
-  'INSERT INTO projects (name, customer_name, customer_email, customer_phone, status, price_cents, due_on, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  'INSERT INTO projects (name, customer_name, customer_email, customer_phone, status, price_cents, due_on, notes, address, gc_name, gc_phone, gc_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ...projectFields(await body(c))) }));
 
 app.put('/api/projects/:id', requireAdmin, async (c) => {
   const pid = id(c);
   found(await first(c, 'SELECT 1 FROM projects WHERE id = ?', pid));
-  await run(c, 'UPDATE projects SET name = ?, customer_name = ?, customer_email = ?, customer_phone = ?, status = ?, price_cents = ?, due_on = ?, notes = ? WHERE id = ?',
+  await run(c, 'UPDATE projects SET name = ?, customer_name = ?, customer_email = ?, customer_phone = ?, status = ?, price_cents = ?, due_on = ?, notes = ?, address = ?, gc_name = ?, gc_phone = ?, gc_email = ? WHERE id = ?',
     ...projectFields(await body(c)), pid);
   return c.json({ ok: true });
 });
@@ -286,7 +298,7 @@ app.get('/api/projects/:id', async (c) => {
       (SELECT COALESCE(SUM(ROUND(qty * unit_price_cents)), 0) FROM bill_lines WHERE task_id = k.id) AS billed_cents
     FROM tasks k LEFT JOIN suppliers s ON s.id = k.supplier_id WHERE k.project_id = ? ORDER BY k.sort, k.id`, pid);
   if (isAdmin(c)) p.money = await projectMoney(c, pid);
-  else { delete p.price_cents; p.tasks.forEach((k: any) => { delete k.est_cost_cents; delete k.billed_cents; }); }
+  else { for (const k of ['price_cents', 'customer_email', 'customer_phone', 'gc_email', 'gc_phone']) delete p[k]; p.tasks.forEach((k: any) => { delete k.est_cost_cents; delete k.billed_cents; }); }
   return c.json(p);
 });
 

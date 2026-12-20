@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import { api, dateFmt, money, today } from './api';
 import { Field, Icon, MoneyInput, Pill, Segmented, SidePanel, Tabs, useBusy, useLoad } from './ui';
 import { Link, navigate } from './App';
+import { JobFields, jobInfo } from './JobFields';
 
 interface Line { kind: 'labor' | 'material' | 'outsourced' | 'other'; description: string; qty: string; unit: string; unit_price_cents: number | null }
-interface Quote { id: number; title: string; customer_name: string; customer_email: string | null; customer_phone: string | null; status: 'draft' | 'sent' | 'won' | 'lost';
+interface Quote { id: number; title: string; customer_name: string; customer_email: string | null; customer_phone: string | null; status: 'draft' | 'sent' | 'won' | 'lost'; address: string | null; gc_name: string | null; gc_phone: string | null; gc_email: string | null;
   sent_on: string | null; decided_on: string | null; notes: string | null; project_id: number | null; project_name?: string | null; total_cents: number; created_at: string; lines?: any[] }
 
 export function QuotesPage() {
@@ -37,7 +38,7 @@ export function QuotesPage() {
               <tbody>
                 {rows.map((q) => (
                   <tr key={q.id} className="click" onClick={() => setOpen(q.id)}>
-                    <td><button className="link">{q.title}</button><span className="sub">{q.customer_name}</span></td>
+                    <td><button className="link">{q.title}</button><span className="sub">{[q.customer_name, q.gc_name && `via ${q.gc_name}`].filter(Boolean).join(' · ')}</span></td>
                     <td><Pill s={q.status} />{q.project_id && <span className="sub"><Link to={`/projects/${q.project_id}`}>{q.project_name}</Link></span>}</td>
                     <td className="hide-phone">{dateFmt(q.sent_on) || <span className="muted">–</span>}</td>
                     <td className="num">{money(q.total_cents)}</td>
@@ -57,7 +58,7 @@ const blankLine = (kind: Line['kind'] = 'labor'): Line => ({ kind, description: 
 const lineTotal = (l: Line) => Math.round((parseFloat(l.qty) || 0) * (l.unit_price_cents ?? 0));
 
 function QuotePanel({ id, onClose, onSaved }: { id: number | null; onClose: () => void; onSaved: (id?: number) => void }) {
-  const [f, setF] = useState({ title: '', customer_name: '', customer_email: '', customer_phone: '', status: 'draft' as Quote['status'], sent_on: '', decided_on: '', notes: '' });
+  const [f, setF] = useState({ title: '', customer_name: '', customer_email: '', customer_phone: '', status: 'draft' as Quote['status'], sent_on: '', decided_on: '', notes: '', ...jobInfo(null) });
   const [lines, setLines] = useState<Line[]>([blankLine()]);
   const [q, setQ] = useState<Quote | null>(null);
   const { busy, error, run } = useBusy();
@@ -66,7 +67,7 @@ function QuotePanel({ id, onClose, onSaved }: { id: number | null; onClose: () =
     api<Quote>(`/api/quotes/${id}`).then((x) => {
       setQ(x);
       setF({ title: x.title, customer_name: x.customer_name, customer_email: x.customer_email ?? '', customer_phone: x.customer_phone ?? '', status: x.status,
-        sent_on: x.sent_on ?? '', decided_on: x.decided_on ?? '', notes: x.notes ?? '' });
+        sent_on: x.sent_on ?? '', decided_on: x.decided_on ?? '', notes: x.notes ?? '', ...jobInfo(x) });
       setLines(x.lines!.length ? x.lines!.map((l) => ({ ...l, qty: String(l.qty), unit: l.unit ?? '' })) : [blankLine()]);
     });
   }, [id]);
@@ -106,6 +107,7 @@ function QuotePanel({ id, onClose, onSaved }: { id: number | null; onClose: () =
         <Field label="Customer" full><input value={f.customer_name} onChange={set('customer_name')} disabled={won} /></Field>
         <Field label="Email"><input type="email" value={f.customer_email} onChange={set('customer_email')} disabled={won} /></Field>
         <Field label="Phone"><input type="tel" value={f.customer_phone} onChange={set('customer_phone')} disabled={won} /></Field>
+        <JobFields f={f} setF={setF} disabled={won} />
         {!won && <Field label="Status" full group><Segmented value={f.status === 'won' ? 'sent' : f.status} options={[['draft', 'Draft'], ['sent', 'Sent'], ['lost', 'Lost']]}
           onChange={(v) => setF({ ...f, status: v, sent_on: v === 'sent' && !f.sent_on ? today() : f.sent_on, decided_on: v === 'lost' && !f.decided_on ? today() : f.decided_on })} /></Field>}
         <Field label="Sent on"><input type="date" value={f.sent_on} onChange={set('sent_on')} disabled={won} /></Field>

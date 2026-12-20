@@ -109,6 +109,9 @@ await test('quotes: build a quote with lines, then win it into a project with ta
   const sp = panel(owner);
   await field(sp, 'What the job is').fill('Walnut dining table');
   await field(sp, 'Customer').fill('Jordan Smith');
+  await field(sp, 'Job address').fill('1234 Elm St, Denver');
+  await field(sp, 'General contractor').fill('Peak Builders');
+  await field(sp, 'Contractor phone').fill('555-0199');
   const lines = sp.locator('.line');
   await field(lines.nth(0), 'Description').fill('Mill and glue up top');
   await field(lines.nth(0), 'Qty').fill('10');
@@ -134,6 +137,9 @@ await test('quotes: build a quote with lines, then win it into a project with ta
   await owner.getByRole('button', { name: 'Mill and glue up top' }).waitFor();
   await owner.getByRole('button', { name: 'CNC cut base' }).waitFor();
   await owner.locator('.stat', { hasText: 'Price' }).getByText('$2,350').waitFor();
+  await owner.locator('.kv').getByText('Peak Builders · 555-0199').waitFor();
+  await owner.locator('.kv').getByText('1234 Elm St, Denver').waitFor();
+  assert.match(await owner.locator('.kv').getByRole('link', { name: 'Map' }).getAttribute('href'), /google\.com\/maps.*1234%20Elm/);
   const q = (await call(owner, '/api/quotes')).json[0];
   assert.equal(q.status, 'won');
   assert.equal(q.project_id, projectId);
@@ -154,6 +160,28 @@ await test('tasks: add one, and point the sent-out task at the outside shop', as
   await owner.locator('tr', { hasText: 'CNC cut base' }).getByText('expected').waitFor();
 });
 
+await test('general contractors used before show up in a list and fill in their phone', async () => {
+  await owner.goto(`${BASE}/projects`);
+  await owner.getByRole('button', { name: 'New project' }).click();
+  const sp = panel(owner);
+  await field(sp, 'Project name').fill('Kitchen cabinets');
+  await field(sp, 'Customer').fill('Pat Lee');
+  const gc = field(sp, 'General contractor');
+  const options = await gc.evaluate((i) => [...i.list.options].map((o) => o.value));
+  assert.deepEqual(options, ['Peak Builders']);
+  await gc.fill('peak builders');
+  assert.equal(await field(sp, 'Contractor phone').inputValue(), '555-0199');
+  await gc.fill('Peak Builders');
+  await field(sp, 'Job address').fill('9 Oak Ave');
+  await sp.getByRole('button', { name: 'Save' }).click();
+  await owner.locator('h1', { hasText: 'Kitchen cabinets' }).waitFor();
+  await owner.locator('.kv').getByText('Peak Builders · 555-0199').waitFor();
+  await owner.goto(`${BASE}/projects`);
+  await owner.locator('tr', { hasText: 'Kitchen cabinets' }).getByText('Pat Lee · via Peak Builders').waitFor();
+  assert.equal((await call(owner, '/api/contractors')).json.length, 1, 'same contractor listed twice');
+  await owner.goto(`${BASE}/projects/${projectId}`);
+});
+
 await test('a worker signs in, sees only Time and Projects, and no money', async () => {
   worker = await signIn('sam@example.com', 'Sam');
   await worker.getByRole('heading', { name: 'Time' }).waitFor();
@@ -164,6 +192,11 @@ await test('a worker signs in, sees only Time and Projects, and no money', async
   const p = (await call(worker, `/api/projects/${projectId}`)).json;
   assert.equal(p.price_cents, undefined);
   assert.equal(p.money, undefined);
+  assert.equal(p.address, '1234 Elm St, Denver');
+  assert.equal(p.gc_name, 'Peak Builders');
+  assert.equal(p.gc_phone, undefined, 'worker saw contractor phone');
+  assert.equal(p.customer_phone, undefined, 'worker saw customer phone');
+  assert.equal((await call(worker, '/api/contractors')).status, 403);
   const parts = (await call(worker, '/api/parts?q=walnut')).json;
   assert.ok(parts.length && parts.every((x) => x.price_cents === undefined), 'worker saw part prices');
 });
