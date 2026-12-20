@@ -335,7 +335,7 @@ await test('a second quote for the same project adds its price and tasks when wo
   await owner.getByRole('button', { name: 'New quote' }).click();
   const sp = panel(owner);
   await sp.locator('input[value="Jordan Smith"]').waitFor(); // customer filled in from the project
-  await sp.locator('option:checked', { hasText: 'Walnut dining table' }).waitFor({ state: 'attached' });
+  await sp.locator('option:checked', { hasText: 'Walnut dining table · Jordan Smith' }).waitFor({ state: 'attached' });
   assert.equal(await field(sp, 'General contractor').inputValue(), 'Peak Builders');
   await field(sp, 'What the job is').fill('Matching bench');
   const line = sp.locator('.line').first();
@@ -354,7 +354,7 @@ await test('a second quote for the same project adds its price and tasks when wo
   await owner.goto(`${BASE}/quotes`);
   await owner.getByRole('button', { name: 'New quote' }).click();
   const sp2 = panel(owner);
-  await field(sp2, 'Project').selectOption({ label: 'Kitchen cabinets' });
+  await field(sp2, 'Project').selectOption({ label: 'Kitchen cabinets · Pat Lee' });
   await sp2.locator('input[value="Pat Lee"]').waitFor();
   await field(sp2, 'What the job is').fill('Pantry unit');
   await sp2.getByRole('button', { name: 'Save' }).click();

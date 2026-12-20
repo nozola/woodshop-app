@@ -60,7 +60,7 @@ const lineTotal = (l: Line) => Math.round((parseFloat(l.qty) || 0) * (l.unit_pri
 export function QuotePanel({ id, onClose, onSaved, projectId }: { id: number | null; onClose: () => void; onSaved: (id?: number) => void; projectId?: number }) {
   const [f, setF] = useState({ title: '', customer_name: '', customer_email: '', customer_phone: '', status: 'draft' as Quote['status'], sent_on: '', decided_on: '', notes: '', ...jobInfo(null),
     project_id: '' });
-  const projects = useLoad(() => api<{ id: number; name: string; status: string }[]>('/api/projects'));
+  const projects = useLoad(() => api<{ id: number; name: string; status: string; customer_name: string | null }[]>('/api/projects'));
   // picking a project fills in its customer, contractor and address
   const pickProject = async (v: string, base = f) => {
     if (!v) return setF({ ...base, project_id: '' });
@@ -116,7 +116,7 @@ export function QuotePanel({ id, onClose, onSaved, projectId }: { id: number | n
         <Field label="Project" full hint={f.project_id ? 'When it\'s won, its price and tasks are added to this project.' : 'A new project is made when it\'s won.'}>
           <select value={f.project_id} disabled={won} onChange={(e) => pickProject(e.target.value)}>
             <option value="">New project</option>
-            {(projects.data ?? []).filter((p) => p.status !== 'done' || String(p.id) === f.project_id).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {(projects.data ?? []).filter((p) => p.status !== 'done' || String(p.id) === f.project_id).map((p) => <option key={p.id} value={p.id}>{p.customer_name ? `${p.name} · ${p.customer_name}` : p.name}</option>)}
           </select>
         </Field>
         <Field label="What the job is" full><input value={f.title} onChange={set('title')} placeholder="Walnut dining table, 8 ft" disabled={won} /></Field>
