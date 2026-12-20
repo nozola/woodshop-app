@@ -119,7 +119,7 @@ export function QuotePanel({ id, onClose, onSaved, projectId }: { id: number | n
             {(projects.data ?? []).filter((p) => p.status !== 'done' || String(p.id) === f.project_id).map((p) => <option key={p.id} value={p.id}>{p.customer_name ? `${p.name} · ${p.customer_name}` : p.name}</option>)}
           </select>
         </Field>
-        <Field label="What the job is" full><input value={f.title} onChange={set('title')} placeholder="Walnut dining table, 8 ft" disabled={won} /></Field>
+        {!f.project_id && <Field label="Project name" full><input value={f.title} onChange={set('title')} placeholder="Walnut dining table" disabled={won} /></Field>}
         <Field label="Customer" full><input value={f.customer_name} onChange={set('customer_name')} disabled={won} /></Field>
         <Field label="Email"><input type="email" value={f.customer_email} onChange={set('customer_email')} disabled={won} /></Field>
         <Field label="Phone"><input type="tel" value={f.customer_phone} onChange={set('customer_phone')} disabled={won} /></Field>

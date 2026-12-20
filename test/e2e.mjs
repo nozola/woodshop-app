@@ -107,7 +107,7 @@ await test('quotes: build a quote with lines, then win it into a project with ta
   await owner.locator('.menu').getByRole('link', { name: 'Quotes' }).click();
   await owner.getByRole('button', { name: 'New quote' }).click();
   const sp = panel(owner);
-  await field(sp, 'What the job is').fill('Walnut dining table');
+  await field(sp, 'Project name').fill('Walnut dining table');
   await field(sp, 'Customer').fill('Jordan Smith');
   await field(sp, 'Job address').fill('1234 Elm St, Denver');
   await field(sp, 'General contractor').fill('Peak Builders');
@@ -337,7 +337,7 @@ await test('a second quote for the same project adds its price and tasks when wo
   await sp.locator('input[value="Jordan Smith"]').waitFor(); // customer filled in from the project
   await sp.locator('option:checked', { hasText: 'Walnut dining table · Jordan Smith' }).waitFor({ state: 'attached' });
   assert.equal(await field(sp, 'General contractor').inputValue(), 'Peak Builders');
-  await field(sp, 'What the job is').fill('Matching bench');
+  assert.equal(await sp.locator('label.field', { hasText: 'Project name' }).count(), 0, 'name box shown for an existing project');
   const line = sp.locator('.line').first();
   await field(line, 'Description').fill('Build bench');
   await field(line, 'Qty').fill('6');
@@ -347,8 +347,8 @@ await test('a second quote for the same project adds its price and tasks when wo
   await sp.getByRole('button', { name: 'Won: add to project' }).click();
   await owner.getByRole('button', { name: 'Build bench' }).waitFor();
   await owner.locator('.stat', { hasText: 'Price' }).getByText('$2,800').waitFor(); // 2,350 + 450
-  const projects = (await call(owner, '/api/projects')).json.filter((x) => x.name === 'Matching bench');
-  assert.equal(projects.length, 0, 'made a second project');
+  const projects = (await call(owner, '/api/projects')).json.filter((x) => x.name === 'Walnut dining table');
+  assert.equal(projects.length, 1, 'made a second project');
   // the Quotes page dropdown can point a quote at a project too
   const others = (await call(owner, '/api/projects')).json.find((x) => x.name === 'Kitchen cabinets');
   await owner.goto(`${BASE}/quotes`);
@@ -356,11 +356,11 @@ await test('a second quote for the same project adds its price and tasks when wo
   const sp2 = panel(owner);
   await field(sp2, 'Project').selectOption({ label: 'Kitchen cabinets · Pat Lee' });
   await sp2.locator('input[value="Pat Lee"]').waitFor();
-  await field(sp2, 'What the job is').fill('Pantry unit');
   await sp2.getByRole('button', { name: 'Save' }).click();
   await sp2.getByRole('button', { name: 'Won: add to project' }).waitFor();
-  await owner.locator('tr', { hasText: 'Pantry unit' }).getByRole('link', { name: 'Kitchen cabinets' }).waitFor();
-  const q = (await call(owner, '/api/quotes')).json.find((x) => x.title === 'Pantry unit');
+  await owner.locator('tr', { hasText: 'Pat Lee' }).getByRole('link', { name: 'Kitchen cabinets' }).waitFor();
+  const q = (await call(owner, '/api/quotes')).json.find((x) => x.customer_name === 'Pat Lee');
+  assert.equal(q.title, 'Kitchen cabinets', 'quote not named after its project');
   assert.equal(q.project_id, others.id);
   await sp2.getByRole('button', { name: 'Close' }).click();
 });

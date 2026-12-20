@@ -199,11 +199,13 @@ const LINE_KIND = ['labor', 'material', 'outsourced', 'other'] as const;
 
 async function saveQuote(c: Ctx, qid: number | null, b: any) {
   const status = oneOf(b.status, QUOTE_STATUS, 'draft');
-  const fields = [need(b.title, 'What the job is', 200), need(b.customer_name, 'Customer name', 120), str(b.customer_email, 120),
-    str(b.customer_phone, 40), status, date(b.sent_on), date(b.decided_on), str(b.notes, 4000), ...extraFields(b)];
   // the project this quote is for (empty = a new project is made when it's won)
   const projectId = num(b.project_id);
-  if (projectId) found(await first(c, 'SELECT 1 FROM projects WHERE id = ?', projectId));
+  const project = projectId ? found(await first(c, 'SELECT name FROM projects WHERE id = ?', projectId)) : null;
+  // a quote for an existing project is named after it; one for a new project needs the new project's name
+  const title = str(b.title, 200) ?? project?.name ?? bad('Project name is required.');
+  const fields = [title, need(b.customer_name, 'Customer name', 120), str(b.customer_email, 120),
+    str(b.customer_phone, 40), status, date(b.sent_on), date(b.decided_on), str(b.notes, 4000), ...extraFields(b)];
   if (qid) {
     const old = found(await first(c, 'SELECT status, project_id FROM quotes WHERE id = ?', qid));
     if (old.status === 'won' && status !== 'won') bad('This quote was already won.');
