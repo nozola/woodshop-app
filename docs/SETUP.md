@@ -34,14 +34,14 @@ Owners are listed in `ADMIN_EMAILS` in `wrangler.jsonc`: they become owners on t
 ## 4. First sign-in
 Open the app, sign in with Google, go to **Team** and add your workers' Google emails and their cost per hour.
 
-## Connect Claude (AI connector)
+## Connect an AI (Claude, Muse...)
 
-Owners can let Claude work in the app for them.
+Owners can let an AI assistant work in the app for them. **CONNECTOR.md** has the full details to hand to an AI app.
 
 1. In the app, open **Team** and copy the address under **AI connections** (it ends in `/mcp`).
-2. In Claude, go to **Settings → Connectors → Add custom connector**, paste the address, and add it.
-3. Press **Connect**. Sign in with Google if asked, then press **Allow**.
+2. In the AI app (for Claude: **Settings → Connectors → Add custom connector**), add a connector with that address.
+3. Press **Connect**. Sign in with Google if asked, then press **Allow**. Untick **Let it add and change things** to let it only look.
 
-Claude can look things up and add or change projects, quotes, bills, suppliers, prices and time. It can't delete anything or change the team.
-Turn a connection off any time under **Team → AI connections**. Only Claude (claude.ai / claude.com) and programs on your own computer can connect.
-If the app's address changes (for example to app.greenhavenstudios.com), remove the connector in Claude and add it again with the new address.
+It can't delete anything or change the team. Turn a connection off any time under **Team → AI connections**.
+If the app's address changes (for example to app.greenhavenstudios.com), remove the connector in the AI app and add it again with the new address.
+Nothing to set up in Cloudflare: the connector has no secrets of its own (only hashes of its tokens are kept in the database).

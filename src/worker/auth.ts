@@ -5,6 +5,8 @@ export interface Env {
   DB: D1Database;
   PHOTOS: R2Bucket;
   ASSETS: Fetcher;
+  AI_LIMIT?: RateLimit;
+  AUTH_LIMIT?: RateLimit;
   APP_NAME?: string;
   SESSION_SECRET: string;
   GOOGLE_CLIENT_ID?: string;

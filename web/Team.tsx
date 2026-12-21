@@ -65,7 +65,7 @@ function PersonPanel({ me, user, onClose, onSaved }: { me: Me; user: Partial<U>;
   );
 }
 
-interface Conn { id: number; client_name: string | null; created_at: string; last_used_at: string | null; user_name: string | null; user_email: string }
+interface Conn { id: number; client_name: string | null; scope: string; created_at: string; last_used_at: string | null; user_name: string | null; user_email: string }
 
 /** AI apps (like Claude) connected to the shop app, and the address to connect one. */
 function Connections() {
@@ -80,8 +80,8 @@ function Connections() {
       <h3>AI connections</h3>
       <div style={{ padding: '4px 20px 0' }}>
         <p className="muted small" style={{ margin: 0 }}>
-          Let Claude work in the app for you. In Claude, go to Settings, then Connectors, add a custom connector with this address, and press Allow.
-          It can look things up and make changes, but it can't delete anything.
+          Let an AI like Claude or Muse work in the app for you. Add a custom connector in the AI app with this address, sign in, and press Allow.
+          It can look things up and, if you allow it, make changes. It can't delete anything.
         </p>
         <div className="btn-row" style={{ marginTop: 10 }}>
           <input readOnly value={address} aria-label="Connector address" onFocus={(e) => e.target.select()} style={{ flex: '1 1 240px', minWidth: 0 }} />
@@ -97,7 +97,7 @@ function Connections() {
             <tbody>
               {data.map((c) => (
                 <tr key={c.id}>
-                  <td>{c.client_name ?? 'AI app'}<span className="sub">for {c.user_name ?? c.user_email}</span></td>
+                  <td>{c.client_name ?? 'AI app'}<span className="sub">for {c.user_name ?? c.user_email} · {c.scope.includes('shop.write') ? 'can make changes' : 'look only'}</span></td>
                   <td className="hide-phone">{dateFmt(c.created_at)}</td>
                   <td>{c.last_used_at ? dateFmt(c.last_used_at) : <span className="muted">Not yet</span>}</td>
                   <td className="num"><button className="btn sm" onClick={() => setOff(c)}>Turn off</button></td>

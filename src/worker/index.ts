@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { currentUser, devLogin, googleCallback, googleLogin, logout, requireAdmin, requireUser, type Ctx, type Env, type User } from './auth';
-import { connector } from './connector';
+import { connector } from './connector/index';
 
 type App = { Bindings: Env; Variables: { user: User } };
 const app = new Hono<App>();
@@ -206,6 +206,9 @@ app.put('/api/parts/:id', requireAdmin, async (c) => {
   return c.json({ ok: true });
 });
 
+app.get('/api/parts/:id', requireAdmin, async (c) =>
+  c.json(found(await first(c, 'SELECT p.*, s.name AS supplier_name FROM supplier_parts p JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = ?', id(c)))));
+
 app.get('/api/parts/:id/history', requireAdmin, async (c) =>
   c.json(await all(c, 'SELECT price_cents, recorded_at, source FROM part_price_history WHERE part_id = ? ORDER BY recorded_at DESC, id DESC', id(c))));
 
@@ -395,6 +398,8 @@ app.post('/api/projects/:id/tasks', requireAdmin, async (c) => {
   return c.json({ id: await insert(c, 'INSERT INTO tasks (project_id, name, kind, supplier_id, est_hours, est_cost_cents, status, billable, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     pid, ...taskFields(await body(c)), sort) });
 });
+app.get('/api/tasks/:id', requireAdmin, async (c) =>
+  c.json(found(await first(c, 'SELECT k.*, s.name AS supplier_name FROM tasks k LEFT JOIN suppliers s ON s.id = k.supplier_id WHERE k.id = ?', id(c)))));
 app.put('/api/tasks/:id', async (c) => {
   const tid = id(c), b = await body(c);
   const k = found(await first(c, 'SELECT * FROM tasks WHERE id = ?', tid));

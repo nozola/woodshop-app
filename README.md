@@ -21,6 +21,9 @@ The shop's own web app. People sign in with Google.
 ## Built with
 Cloudflare Workers (the app), D1 (the database), R2 (photos), React (the screens). Setup: [docs/SETUP.md](docs/SETUP.md).
 
+## AI connector
+Claude, Meta's Muse and other AI apps can connect (MCP server at `/mcp`, REST at `/v1`, OAuth sign-in). See [CONNECTOR.md](CONNECTOR.md).
+
 ## Working on it
 ```
 npm install
