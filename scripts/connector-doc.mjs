@@ -3,7 +3,7 @@
 // The tests check that CONNECTOR.md is up to date.
 import fs from 'node:fs';
 
-export const HOST = 'https://greenhaven-shop.nozola-25f.workers.dev';
+export const HOST = 'https://app.greenhavenstudios.com';
 
 const typeOf = (s) => {
   if (!s) return 'any';
@@ -55,7 +55,7 @@ The same tools are offered two ways: as a **remote MCP server** and as a **REST 
 
 | | |
 |---|---|
-| Host | \`${HOST}\` (HTTPS only). Will move to \`https://app.greenhavenstudios.com\`; the paths stay the same. |
+| Host | \`${HOST}\` (HTTPS only). |
 | MCP server | \`${HOST}/mcp\`: Streamable HTTP, POST only, JSON responses, no session. Protocol versions 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05. |
 | REST API | \`${HOST}/v1/tools/{name}\`. List of tools: \`GET ${HOST}/v1/tools\`. OpenAPI 3.1: \`GET ${HOST}/v1/openapi.json\`. |
 | Auth | OAuth 2.0 authorization code flow with PKCE (S256). The access token goes in the \`Authorization: Bearer <access_token>\` header. Nothing else. |

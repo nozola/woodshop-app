@@ -9,9 +9,9 @@ The same tools are offered two ways: as a **remote MCP server** and as a **REST 
 
 | | |
 |---|---|
-| Host | `https://greenhaven-shop.nozola-25f.workers.dev` (HTTPS only). Will move to `https://app.greenhavenstudios.com`; the paths stay the same. |
-| MCP server | `https://greenhaven-shop.nozola-25f.workers.dev/mcp`: Streamable HTTP, POST only, JSON responses, no session. Protocol versions 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05. |
-| REST API | `https://greenhaven-shop.nozola-25f.workers.dev/v1/tools/{name}`. List of tools: `GET https://greenhaven-shop.nozola-25f.workers.dev/v1/tools`. OpenAPI 3.1: `GET https://greenhaven-shop.nozola-25f.workers.dev/v1/openapi.json`. |
+| Host | `https://app.greenhavenstudios.com` (HTTPS only). |
+| MCP server | `https://app.greenhavenstudios.com/mcp`: Streamable HTTP, POST only, JSON responses, no session. Protocol versions 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05. |
+| REST API | `https://app.greenhavenstudios.com/v1/tools/{name}`. List of tools: `GET https://app.greenhavenstudios.com/v1/tools`. OpenAPI 3.1: `GET https://app.greenhavenstudios.com/v1/openapi.json`. |
 | Auth | OAuth 2.0 authorization code flow with PKCE (S256). The access token goes in the `Authorization: Bearer <access_token>` header. Nothing else. |
 | Scopes | `shop.read` (look things up) and `shop.write` (add and change things). |
 | Money | US dollars (numbers like `12.5`). Dates `YYYY-MM-DD`. Times ISO 8601 with offset. The shop is on Mountain time (America/Denver). |
@@ -23,16 +23,16 @@ No passwords, cookies, signed requests or API keys: just the standard authorizat
 
 | | |
 |---|---|
-| Protected resource metadata (RFC 9728) | `https://greenhaven-shop.nozola-25f.workers.dev/.well-known/oauth-protected-resource/mcp` → `resource` = `https://greenhaven-shop.nozola-25f.workers.dev/mcp` <br> `https://greenhaven-shop.nozola-25f.workers.dev/.well-known/oauth-protected-resource/v1` → `resource` = `https://greenhaven-shop.nozola-25f.workers.dev/v1` |
-| Authorization server metadata (RFC 8414) | `https://greenhaven-shop.nozola-25f.workers.dev/.well-known/oauth-authorization-server` |
-| Dynamic client registration (RFC 7591) | `POST https://greenhaven-shop.nozola-25f.workers.dev/oauth/register` |
-| Authorize | `GET https://greenhaven-shop.nozola-25f.workers.dev/oauth/authorize` |
-| Token | `POST https://greenhaven-shop.nozola-25f.workers.dev/oauth/token` (form or JSON body) |
-| Revoke (RFC 7009) | `POST https://greenhaven-shop.nozola-25f.workers.dev/oauth/revoke` |
+| Protected resource metadata (RFC 9728) | `https://app.greenhavenstudios.com/.well-known/oauth-protected-resource/mcp` → `resource` = `https://app.greenhavenstudios.com/mcp` <br> `https://app.greenhavenstudios.com/.well-known/oauth-protected-resource/v1` → `resource` = `https://app.greenhavenstudios.com/v1` |
+| Authorization server metadata (RFC 8414) | `https://app.greenhavenstudios.com/.well-known/oauth-authorization-server` |
+| Dynamic client registration (RFC 7591) | `POST https://app.greenhavenstudios.com/oauth/register` |
+| Authorize | `GET https://app.greenhavenstudios.com/oauth/authorize` |
+| Token | `POST https://app.greenhavenstudios.com/oauth/token` (form or JSON body) |
+| Revoke (RFC 7009) | `POST https://app.greenhavenstudios.com/oauth/revoke` |
 | Grant types | `authorization_code`, `refresh_token` |
 | PKCE | Required, `S256` only |
 | Client auth | `none` (public client, the default). Apps that register with `client_secret_post` or `client_secret_basic` get a secret. |
-| Resource indicator (RFC 8707) | Optional `resource` parameter: `https://greenhaven-shop.nozola-25f.workers.dev/mcp` or `https://greenhaven-shop.nozola-25f.workers.dev/v1`. Tokens work for both. |
+| Resource indicator (RFC 8707) | Optional `resource` parameter: `https://app.greenhavenstudios.com/mcp` or `https://app.greenhavenstudios.com/v1`. Tokens work for both. |
 | Access token | Lasts 1 hour. |
 | Refresh token | Lasts 60 days and works once: each refresh returns a new refresh token. |
 
@@ -41,7 +41,7 @@ Steps:
 1. **Register** once: `POST /oauth/register` with JSON `{"client_name": "Muse", "redirect_uris": ["https://…/callback"]}`. Redirect URIs must be `https` (or `http` on `localhost` / `127.0.0.1`) with no `#fragment`. You get a `client_id`.
 2. **Send the owner to authorize**: `GET /oauth/authorize?response_type=code&client_id=…&redirect_uri=…&code_challenge=…&code_challenge_method=S256&state=…&scope=shop.read%20shop.write`.
    The owner signs in with Google if needed and sees an Allow page naming your app and where they'll go back to. They can untick **Let it add and change things** to give look-only access. Only owners can connect.
-   They come back to `redirect_uri?code=…&state=…&iss=https://greenhaven-shop.nozola-25f.workers.dev`, or `?error=access_denied` if they cancel. With no `scope`, both scopes are asked for.
+   They come back to `redirect_uri?code=…&state=…&iss=https://app.greenhavenstudios.com`, or `?error=access_denied` if they cancel. With no `scope`, both scopes are asked for.
 3. **Get tokens**: `POST /oauth/token` with `grant_type=authorization_code`, `code`, `redirect_uri`, `client_id`, `code_verifier`. The reply is `{access_token, token_type: "Bearer", expires_in: 3600, refresh_token, scope}`.
    `scope` says what the owner allowed.
 4. **Call tools** with `Authorization: Bearer <access_token>`.
@@ -49,15 +49,15 @@ Steps:
 6. **Revoke**: `POST /oauth/revoke` with `token` (either token) and `client_id`. This ends the whole connection.
    The owner can also turn any connection off on the app's **Team** page. Either way, its tokens stop working at once.
 
-A call with no token, or a bad one, gets `401` with `WWW-Authenticate: Bearer resource_metadata="https://greenhaven-shop.nozola-25f.workers.dev/.well-known/oauth-protected-resource/mcp"` (or `…/v1`).
+A call with no token, or a bad one, gets `401` with `WWW-Authenticate: Bearer resource_metadata="https://app.greenhavenstudios.com/.well-known/oauth-protected-resource/mcp"` (or `…/v1`).
 
 ## Calling tools
 
-**MCP:** `POST https://greenhaven-shop.nozola-25f.workers.dev/mcp` with JSON-RPC 2.0. It supports `initialize`, `ping`, `tools/list` and `tools/call`.
+**MCP:** `POST https://app.greenhavenstudios.com/mcp` with JSON-RPC 2.0. It supports `initialize`, `ping`, `tools/list` and `tools/call`.
 `tools/list` shows only the tools the token's scopes allow, each with `inputSchema`, `outputSchema` and `annotations`. Read tools have `readOnlyHint: true`.
 `tools/call` returns the output as `structuredContent`, and the same JSON as text in `content`. A failed call returns `isError: true` with `{"error": {"code", "message"}}` as text.
 
-**REST:** `POST https://greenhaven-shop.nozola-25f.workers.dev/v1/tools/{name}` with the inputs as a JSON object body. Read tools also take `GET` with the inputs as query parameters. The reply is the tool's output as JSON.
+**REST:** `POST https://app.greenhavenstudios.com/v1/tools/{name}` with the inputs as a JSON object body. Read tools also take `GET` with the inputs as query parameters. The reply is the tool's output as JSON.
 
 ### Retries and idempotency
 
