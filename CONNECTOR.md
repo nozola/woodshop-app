@@ -94,7 +94,7 @@ OAuth endpoints return the standard OAuth errors (`invalid_grant`, `invalid_clie
 
 ## Tools
 
-30 tools: 15 read (scope `shop.read`) and 15 write (scope `shop.write`). Outputs use the same field names as the app, with money in dollars (`price`, `total`, `unit_price`, …).
+31 tools: 15 read (scope `shop.read`) and 16 write (scope `shop.write`). Outputs use the same field names as the app, with money in dollars (`price`, `total`, `unit_price`, …).
 Records carry more fields than listed; the full schemas are in `GET /v1/tools`, `GET /v1/openapi.json` and MCP `tools/list`.
 
 ## Read tools
@@ -136,7 +136,7 @@ All projects with customer, contractor, status, due date, price, task counts, ho
 
 ### `get_project`: Get a project
 
-One project: details, tasks (with hours), job cost, its quotes, parts used, the 50 latest time entries, and photo captions.
+One project: details, tasks (with hours), job cost, its quotes, the team's notes (comments, newest first), parts used, the 50 latest time entries, and photo captions.
 
 - **Access:** read (scope `shop.read`)
 - **MCP:** tool `get_project` · **REST:** `GET` or `POST` `/v1/tools/get_project`
@@ -363,6 +363,20 @@ Change a task (name, status, estimate, billable...). Only the fields you send ch
 | `est_cost` | number |  | Estimated cost of an outsourced task, in US dollars |
 | `status` | `todo` \| `doing` \| `done` |  | Task status |
 | `billable` | boolean |  | Billable to the customer (default true). Not-billable time still counts in job cost. |
+
+### `add_comment`: Add a note to a project
+
+Add a note to a project's Comments, like what the customer said or a change of plan. It shows as written by the connected owner. Everyone on the team can read notes.
+
+- **Access:** write (scope `shop.write`) · **Idempotent with a key:** send `idempotency_key` (or the `Idempotency-Key` header)
+- **MCP:** tool `add_comment` · **REST:** `POST` `/v1/tools/add_comment`
+- **Returns:** `{ "comment": {…} }`. Each `comment` has at least: `id`, `body`, `created_at`, `user_name`, plus more fields.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project_id` | integer | yes | Project id |
+| `body` | string | yes | The note |
+| `idempotency_key` | string |  | Optional but recommended: a unique string for this action (e.g. a UUID). Sending the same key again within 24 hours returns the first result instead of making a copy. |
 
 ### `add_part_used`: Record a part used
 

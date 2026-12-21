@@ -298,6 +298,57 @@ await test('the worker adds a part from stock and a photo to the project', async
   await panel(worker).getByRole('button', { name: 'Close' }).click();
 });
 
+await test('project comments open first; everyone can add notes; a photo can be the cover', async () => {
+  await owner.goto(`${BASE}/projects/${projectId}`);
+  await owner.getByRole('tab', { name: /Comments/ }).and(owner.locator('[aria-pressed="true"]')).waitFor();
+  await owner.getByLabel('New note').fill('Customer wants a darker stain.\nCall back Friday.');
+  await owner.getByRole('button', { name: 'Post' }).click();
+  await owner.locator('.comments li', { hasText: 'Customer wants a darker stain.' }).getByText('Olivia Owner').waitFor();
+  // the worker sees it and adds one; they can't change the owner's note
+  await worker.goto(`${BASE}/projects/${projectId}`);
+  await worker.locator('.comments li', { hasText: 'darker stain' }).waitFor();
+  assert.equal(await worker.locator('.comments li', { hasText: 'darker stain' }).getByRole('button').count(), 0);
+  await worker.getByLabel('New note').fill('Top is glued up.');
+  await worker.keyboard.press('Control+Enter');
+  await worker.locator('.comments li').first().getByText('Top is glued up.').waitFor();
+  const notes = (await call(owner, `/api/projects/${projectId}/comments`)).json;
+  const mine = notes.find((m) => m.body.startsWith('Customer')), theirs = notes.find((m) => m.body === 'Top is glued up.');
+  assert.equal((await call(worker, `/api/comments/${mine.id}`, { method: 'PUT', body: { body: 'hacked' } })).status, 400);
+  assert.equal((await call(worker, `/api/comments/${mine.id}`, { method: 'DELETE' })).status, 400);
+  // the owner edits their own note and can delete anyone's
+  await owner.reload();
+  await owner.locator('.comments li', { hasText: 'darker stain' }).getByRole('button', { name: 'Edit' }).click();
+  await owner.getByLabel('Edit note').fill('Customer wants Jacobean stain.');
+  await owner.getByRole('button', { name: 'Save' }).click();
+  await owner.locator('.comments li', { hasText: 'Jacobean' }).getByText('edited').waitFor();
+  owner.once('dialog', (d) => d.accept());
+  await owner.locator('.comments li', { hasText: 'Top is glued up.' }).getByRole('button', { name: 'Delete' }).click();
+  await owner.locator('.comments li', { hasText: 'Top is glued up.' }).waitFor({ state: 'detached' });
+  assert.equal(theirs.user_name, 'Sam Sander');
+  await owner.getByRole('tab', { name: /^Comments\s*1$/ }).waitFor();
+
+  // cover photo: pick one in Photos, it shows across the top, tapping it opens Photos
+  await owner.getByRole('tab', { name: 'Photos' }).click();
+  await owner.locator('.photo').first().click();
+  await panel(owner).getByRole('button', { name: 'Use as cover' }).click();
+  const cover = owner.locator('button.cover');
+  await cover.waitFor();
+  const photoId = (await call(owner, `/api/projects/${projectId}`)).json.cover_photo_id;
+  assert.ok(photoId);
+  assert.match(await cover.getAttribute('style'), new RegExp(`/api/photos/${photoId}/file`));
+  await owner.locator('.photo', { hasText: 'Cover' }).waitFor();
+  await shot(owner, 'project-cover');
+  await owner.getByRole('tab', { name: /Comments/ }).click();
+  await cover.click();
+  await owner.getByRole('tab', { name: 'Photos' }).and(owner.locator('[aria-pressed="true"]')).waitFor();
+  // only this project's photos can be the cover
+  const other = (await call(owner, '/api/projects')).json.find((p) => p.name === 'Kitchen cabinets').id;
+  assert.equal((await call(owner, `/api/projects/${other}/cover`, { method: 'PUT', body: { photo_id: photoId } })).status, 400);
+  await owner.locator('.photo', { hasText: 'Cover' }).click();
+  await panel(owner).getByRole('button', { name: 'Remove cover' }).click();
+  await cover.waitFor({ state: 'detached' });
+});
+
 await test('bills: log a supplier bill for the project, prices update, sent-out cost uses the real bill', async () => {
   await owner.locator('.menu').getByRole('link', { name: 'Bills' }).click();
   await owner.getByRole('button', { name: 'Add bill' }).click();
@@ -358,6 +409,7 @@ await test('shop time: the built-in Shop project has non-billable tasks and is n
   assert.equal(await owner.locator('.report tr', { hasText: /^Shop/ }).count(), 0, 'Shop is not in the job list');
   await owner.locator('.shop-card').click();
   await owner.locator('h1', { hasText: 'Shop' }).waitFor();
+  await owner.getByRole('tab', { name: /^Tasks/ }).click();
   assert.equal(await owner.getByRole('button', { name: 'Edit project' }).count(), 0);
   assert.equal(await owner.getByRole('tab', { name: 'Quotes' }).count(), 0);
   for (const n of ['Cleaning', 'Maintenance', 'Training', 'Other']) await owner.locator('tr', { hasText: n }).getByText('Not billable').waitFor();
@@ -392,7 +444,7 @@ await test('the project shows what it really cost', async () => {
   assert.equal(p.money.parts_cents, 76998);
   // sent out: the real CNC bill ($350) replaces the $400 estimate
   assert.equal(p.money.outsourced_cents, 35000);
-  await owner.goto(`${BASE}/projects/${projectId}`);
+  await owner.goto(`${BASE}/projects/${projectId}?tab=tasks`);
   await owner.locator('.stat', { hasText: 'Cost so far' }).getByText('$1,220').waitFor();
   await owner.locator('tr', { hasText: 'CNC cut base' }).getByText('billed').waitFor();
   await shot(owner, 'project');
@@ -402,7 +454,7 @@ await test('the project shows what it really cost', async () => {
 });
 
 await test('a task can be not billable; its time still counts toward job cost', async () => {
-  await owner.goto(`${BASE}/projects/${projectId}`);
+  await owner.goto(`${BASE}/projects/${projectId}?tab=tasks`);
   await owner.getByRole('button', { name: 'Add task' }).click();
   const sp = panel(owner);
   const sw = sp.getByRole('checkbox', { name: 'Billable to the customer' });
@@ -709,6 +761,10 @@ await test('AI connector over REST: same tools at /v1, idempotent writes, clear 
   assert.equal((await restCall(access, 'add_supplier_part', { supplier_id: a.json.supplier.id, name: 'X', price: 1, color: 'red' })).json.error.message, 'input.color is not a known field');
   assert.equal((await restCall(access, 'get_bill', { bill_id: 99999 }, { method: 'GET' })).status, 404);
   assert.equal((await restCall(access, 'no_such_tool', {})).json.error.code, 'unknown_tool');
+  const note = await restCall(access, 'add_comment', { project_id: projectId, body: 'Muse: customer called about delivery.', idempotency_key: 'c-1' });
+  assert.equal(note.json.comment.user_name, 'Olivia Owner');
+  assert.equal((await restCall(access, 'add_comment', { project_id: projectId, body: 'Muse: customer called about delivery.', idempotency_key: 'c-1' })).json.comment.id, note.json.comment.id);
+  assert.equal((await restCall(access, 'get_project', { project_id: projectId }, { method: 'GET' })).json.project.comments.filter((m) => m.body.startsWith('Muse:')).length, 1);
   const badJson = await fetch(`${BASE}/v1/tools/list_projects`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${access}` }, body: '{oops' });
   assert.equal((await badJson.json()).error.code, 'invalid_json');
 });

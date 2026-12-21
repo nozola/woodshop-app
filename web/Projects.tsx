@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { api, dateFmt, hm, hours, money, qtyFmt, today, type Me } from './api';
+import { useEffect, useState, type KeyboardEvent } from 'react';
+import { api, dateFmt, hm, hours, money, qtyFmt, timeFmt, today, type Me } from './api';
 import { Field, Icon, MoneyInput, Pill, Segmented, SidePanel, Tabs, useBusy, useLoad } from './ui';
 import { Link, navigate } from './App';
 import { EntryPanel, type Entry } from './Time';
@@ -14,7 +14,7 @@ interface Task { id: number; name: string; kind: 'shop' | 'outsourced'; supplier
   est_cost_cents?: number | null; billed_cents?: number; status: 'todo' | 'doing' | 'done'; hours: number; billable: number }
 interface Project { id: number; name: string; customer_name: string | null; customer_email: string | null; customer_phone: string | null; status: string;
   address: string | null; gc_name: string | null; gc_phone?: string | null; gc_email?: string | null;
-  price_cents?: number; due_on: string | null; notes: string | null; quote_id: number | null; is_shop: number; tasks: Task[]; money?: Money }
+  price_cents?: number; due_on: string | null; notes: string | null; quote_id: number | null; is_shop: number; cover_photo_id: number | null; comment_count: number; tasks: Task[]; money?: Money }
 
 const STATUS: [string, string][] = [['active', 'Active'], ['planned', 'Planned'], ['on_hold', 'On hold'], ['done', 'Done']];
 
@@ -105,13 +105,13 @@ function ProjectPanel({ project, onClose, onSaved }: { project?: Project; onClos
   );
 }
 
-type Tab = 'tasks' | 'time' | 'parts' | 'photos' | 'quotes';
+type Tab = 'comments' | 'tasks' | 'time' | 'parts' | 'photos' | 'quotes';
 
 export function ProjectPage({ id, me }: { id: number; me: Me }) {
   const admin = me.role === 'admin';
-  const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(location.search).get('tab') as Tab) || 'tasks');
+  const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(location.search).get('tab') as Tab) || 'comments');
   useEffect(() => {
-    const f = () => { setTab((new URLSearchParams(location.search).get('tab') as Tab) || 'tasks'); reload(); };
+    const f = () => { setTab((new URLSearchParams(location.search).get('tab') as Tab) || 'comments'); reload(); };
     window.addEventListener('popstate', f);
     return () => window.removeEventListener('popstate', f);
   }, []); // eslint-disable-line
@@ -125,6 +125,10 @@ export function ProjectPage({ id, me }: { id: number; me: Me }) {
   return (
     <div className="page">
       <div className="crumb"><Link to="/projects">Projects</Link></div>
+      {p.cover_photo_id && (
+        <button className="cover" onClick={() => changeTab('photos')} aria-label="Cover photo. Open photos"
+          style={{ backgroundImage: `url(/api/photos/${p.cover_photo_id}/file)` }} />
+      )}
       <div className="toolbar">
         <h1 className="section-title">{p.name}</h1>{p.is_shop ? <Pill s="nonbillable" /> : <Pill s={p.status} />}
         {admin && !p.is_shop && <div className="toolbar-right"><button className="btn" onClick={() => setEditing(true)}>Edit project</button></div>}
@@ -162,14 +166,65 @@ export function ProjectPage({ id, me }: { id: number; me: Me }) {
         </section>
       )}
 
-      <Tabs value={tab} onChange={changeTab} options={[['tasks', 'Tasks', p.tasks.length], ['time', 'Time'], ['parts', 'Parts'], ['photos', 'Photos'], ...(admin && !p.is_shop ? [['quotes', 'Quotes'] as [Tab, string]] : [])]} />
+      <Tabs value={tab} onChange={changeTab} options={[['comments', 'Comments', p.comment_count], ['tasks', 'Tasks', p.tasks.length], ['time', 'Time'], ['parts', 'Parts'], ['photos', 'Photos'], ...(admin && !p.is_shop ? [['quotes', 'Quotes'] as [Tab, string]] : [])]} />
+      {tab === 'comments' && <CommentsTab p={p} me={me} reload={reload} />}
       {tab === 'tasks' && <TasksTab p={p} admin={admin} reload={reload} />}
       {tab === 'time' && <TimeTab p={p} me={me} reload={reload} />}
       {tab === 'parts' && <PartsTab p={p} admin={admin} me={me} reload={reload} />}
-      {tab === 'photos' && <PhotosTab projectId={p.id} me={me} />}
+      {tab === 'photos' && <PhotosTab projectId={p.id} me={me} coverId={p.cover_photo_id} onCover={reload} />}
       {tab === 'quotes' && admin && !p.is_shop && <QuotesTab p={p} reload={reload} />}
       {editing && <ProjectPanel project={p} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />}
     </div>
+  );
+}
+
+// ---------- comments ----------
+interface Comment { id: number; body: string; created_at: string; edited_at: string | null; user_id: number | null; user_name: string | null }
+const when = (iso: string) => `${dateFmt(iso)}, ${timeFmt(iso)}`;
+
+function CommentsTab({ p, me, reload }: { p: Project; me: Me; reload: () => void }) {
+  const { data, error, reload: again } = useLoad(() => api<Comment[]>(`/api/projects/${p.id}/comments`), [p.id]);
+  const [text, setText] = useState('');
+  const [editing, setEditing] = useState<{ id: number; body: string } | null>(null);
+  const { busy, error: saveError, run } = useBusy();
+  const done = () => { again(); reload(); };
+  const post = () => text.trim() && run(async () => { await api(`/api/projects/${p.id}/comments`, { body: { body: text } }); setText(''); done(); });
+  const saveEdit = () => editing && run(async () => { await api(`/api/comments/${editing.id}`, { method: 'PUT', body: { body: editing.body } }); setEditing(null); done(); });
+  const del = (m: Comment) => confirm('Delete this note?') && run(async () => { await api(`/api/comments/${m.id}`, { method: 'DELETE' }); done(); });
+  const keys = (e: KeyboardEvent, go: () => void) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go(); } };
+  return (
+    <section className="block flush">
+      <h3>Comments</h3>
+      <div className="composer">
+        <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => keys(e, post)} aria-label="New note"
+          placeholder="Add a note: what the customer said, a change of plan..." rows={3} />
+        <div className="btn-row"><span className="muted small">Everyone on the team can see notes.</span><span className="grow" />
+          <button className="btn primary" disabled={busy || !text.trim()} onClick={post}>Post</button></div>
+        {saveError && <div className="error">{saveError}</div>}
+      </div>
+      {error && <div className="error" style={{ margin: 16 }}>{error}</div>}
+      {data && !data.length && <div className="empty">No notes yet.</div>}
+      {data && data.length > 0 && (
+        <ul className="comments">
+          {data.map((m) => (
+            <li key={m.id}>
+              <div className="comment-head">
+                <b>{m.user_name ?? 'Someone'}</b><span className="muted small">{when(m.created_at)}{m.edited_at ? ' · edited' : ''}</span>
+                <span className="grow" />
+                {m.user_id === me.id && editing?.id !== m.id && <button className="link small" onClick={() => setEditing({ id: m.id, body: m.body })}>Edit</button>}
+                {(m.user_id === me.id || me.role === 'admin') && editing?.id !== m.id && <button className="link small danger-link" onClick={() => del(m)}>Delete</button>}
+              </div>
+              {editing?.id === m.id ? (
+                <div className="composer flat">
+                  <textarea value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })} onKeyDown={(e) => keys(e, saveEdit)} aria-label="Edit note" rows={3} autoFocus />
+                  <div className="btn-row"><button className="btn sm primary" disabled={busy || !editing.body.trim()} onClick={saveEdit}>Save</button><button className="btn sm" onClick={() => setEditing(null)}>Cancel</button></div>
+                </div>
+              ) : <div className="comment-body">{m.body}</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -388,7 +443,7 @@ function PartUsedPanel({ projectId, admin, onClose, onSaved }: { projectId: numb
 // ---------- photos ----------
 export interface Photo { id: number; caption: string | null; content_type: string; size: number; created_at: string; uploaded_by: number | null; uploaded_by_name: string | null }
 
-export function PhotosTab({ projectId, billId, me, flat }: { projectId?: number; billId?: number; me: Me; flat?: boolean }) {
+export function PhotosTab({ projectId, billId, me, flat, coverId, onCover }: { projectId?: number; billId?: number; me: Me; flat?: boolean; coverId?: number | null; onCover?: () => void }) {
   const base = projectId ? `/api/projects/${projectId}/photos` : `/api/bills/${billId}/photos`;
   const { data, error, reload } = useLoad(() => api<Photo[]>(base), [base]);
   const [adding, setAdding] = useState(false);
@@ -402,13 +457,14 @@ export function PhotosTab({ projectId, billId, me, flat }: { projectId?: number;
           {data.map((ph) => (
             <button key={ph.id} className="photo" onClick={() => setOpen(ph)}>
               {ph.content_type === 'application/pdf' ? <div className="pdf">PDF</div> : <img src={`/api/photos/${ph.id}/file`} alt={ph.caption ?? 'Photo'} loading="lazy" />}
-              <div className="cap">{ph.caption || <span className="muted">{dateFmt(ph.created_at)}</span>}</div>
+              <div className="cap">{ph.id === coverId && <><Pill s="paid">Cover</Pill> </>}{ph.caption || <span className="muted">{dateFmt(ph.created_at)}</span>}</div>
             </button>
           ))}
         </div>
       )}
       {adding && <UploadPanel base={base} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); reload(); }} />}
-      {open && <PhotoPanel photo={open} me={me} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); reload(); }} />}
+      {open && <PhotoPanel photo={open} me={me} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); reload(); onCover?.(); }}
+        cover={projectId && open.content_type.startsWith('image/') ? { isCover: open.id === coverId, set: (on: boolean) => api(`/api/projects/${projectId}/cover`, { method: 'PUT', body: { photo_id: on ? open.id : null } }) } : undefined} />}
     </>
   );
   if (flat) return <div><div className="btn-row"><button className="btn sm" onClick={() => setAdding(true)}><Icon name="camera" />Add photo</button></div>{grid}</div>;
@@ -451,7 +507,8 @@ function UploadPanel({ base, onClose, onSaved }: { base: string; onClose: () => 
   );
 }
 
-function PhotoPanel({ photo, me, onClose, onSaved }: { photo: Photo; me: Me; onClose: () => void; onSaved: () => void }) {
+function PhotoPanel({ photo, me, onClose, onSaved, cover }: { photo: Photo; me: Me; onClose: () => void; onSaved: () => void;
+  cover?: { isCover: boolean; set: (on: boolean) => Promise<unknown> } }) {
   const [caption, setCaption] = useState(photo.caption ?? '');
   const { busy, error, run } = useBusy();
   const url = `/api/photos/${photo.id}/file`;
@@ -460,6 +517,7 @@ function PhotoPanel({ photo, me, onClose, onSaved }: { photo: Photo; me: Me; onC
     <SidePanel title={photo.caption || 'Photo'} onClose={onClose} wide
       footer={<>
         <button className="btn primary" disabled={busy} onClick={() => run(async () => { await api(`/api/photos/${photo.id}`, { method: 'PUT', body: { caption } }); onSaved(); })}>Save caption</button>
+        {cover && <button className="btn" disabled={busy} onClick={() => run(async () => { await cover.set(!cover.isCover); onSaved(); })}>{cover.isCover ? 'Remove cover' : 'Use as cover'}</button>}
         <a className="btn" href={url} target="_blank" rel="noreferrer">Open full size</a>
         <span className="grow" />
         {canDelete && <button className="btn danger" disabled={busy} onClick={() => confirm('Delete this photo?') && run(async () => { await api(`/api/photos/${photo.id}`, { method: 'DELETE' }); onSaved(); })}>Delete</button>}

@@ -281,3 +281,19 @@ td.neg { color: var(--danger); }
   .report-bar .segmented { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
   .report-bar .segmented button { white-space: nowrap; }
 }
+
+/* ---------- project cover photo and comments ---------- */
+.cover { display: block; width: 100%; height: 200px; border: 0; padding: 0; border-radius: var(--radius-m); cursor: pointer;
+  background: var(--surface-2) center / cover no-repeat; box-shadow: var(--shadow); }
+.cover:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.composer { padding: 12px 20px 16px; display: grid; gap: 8px; }
+.composer.flat { padding: 6px 0 0; }
+.composer textarea { width: 100%; min-height: 72px; resize: vertical; }
+.composer .grow, .comment-head .grow { flex: 1; }
+.comments { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+.comments li { padding: 12px 20px; border-bottom: 1px solid var(--border); }
+.comments li:last-child { border-bottom: 0; }
+.comment-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.comment-body { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+.danger-link { color: var(--danger); }
+@media (max-width: 760px) { .cover { height: 150px; } .composer { padding: 12px; } .comments li { padding: 12px; } }

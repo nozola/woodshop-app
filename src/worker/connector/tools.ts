@@ -127,14 +127,14 @@ export const TOOLS: Tool[] = [
     input: obj({ status: oneOf(['planned', 'active', 'on_hold', 'done'], 'Only projects with this status') }), output: list('projects', PROJECT_OUT),
     run: async (a, api) => ({ projects: filterBy(await api('GET', '/api/projects'), (p: any) => !a.status || p.status === a.status) }) }),
   t({ name: 'get_project', title: 'Get a project', access: 'read',
-    description: 'One project: details, tasks (with hours), job cost, its quotes, parts used, the 50 latest time entries, and photo captions.',
+    description: 'One project: details, tasks (with hours), job cost, its quotes, the team\'s notes (comments, newest first), parts used, the 50 latest time entries, and photo captions.',
     input: obj({ project_id: int('Project id') }, ['project_id']), output: out('project', PROJECT_OUT),
     run: async (a, api) => {
       const id = a.project_id;
       const p = await api('GET', `/api/projects/${id}`);
-      const [quotes, parts, time, photos] = await Promise.all([api('GET', `/api/projects/${id}/quotes`), api('GET', `/api/projects/${id}/parts`),
-        api('GET', `/api/projects/${id}/time`), api('GET', `/api/projects/${id}/photos`)]);
-      return { project: { ...p, quotes, parts_used: parts, recent_time: time.slice(0, 50), photos: photos.map((f: any) => ({ id: f.id, caption: f.caption, created_at: f.created_at })) } };
+      const [quotes, parts, time, photos, comments] = await Promise.all([api('GET', `/api/projects/${id}/quotes`), api('GET', `/api/projects/${id}/parts`),
+        api('GET', `/api/projects/${id}/time`), api('GET', `/api/projects/${id}/photos`), api('GET', `/api/projects/${id}/comments`)]);
+      return { project: { ...p, quotes, comments, parts_used: parts, recent_time: time.slice(0, 50), photos: photos.map((f: any) => ({ id: f.id, caption: f.caption, created_at: f.created_at })) } };
     } }),
   t({ name: 'list_quotes', title: 'List quotes', access: 'read', description: 'All quotes, newest first, with customer, status, total and project.',
     input: obj({ status: oneOf(['draft', 'sent', 'won', 'lost'], 'Only quotes with this status') }), output: list('quotes', QUOTE_OUT),
@@ -205,6 +205,15 @@ export const TOOLS: Tool[] = [
     run: async (a, api) => {
       await api('PUT', `/api/tasks/${a.task_id}`, pick(a, TASK_KEYS, ['est_cost']));
       return { task: await api('GET', `/api/tasks/${a.task_id}`) };
+    } }),
+  t({ name: 'add_comment', title: 'Add a note to a project', access: 'write', idempotency: 'key',
+    description: 'Add a note to a project\'s Comments, like what the customer said or a change of plan. It shows as written by the connected owner. Everyone on the team can read notes.',
+    input: obj({ project_id: int('Project id'), body: str('The note', 4000) }, ['project_id', 'body']),
+    output: out('comment', record({ body: { type: 'string' }, created_at: { type: 'string' }, user_name: nstr })),
+    run: async (a, api) => {
+      const { id } = await api('POST', `/api/projects/${a.project_id}/comments`, { body: a.body });
+      const all = await api('GET', `/api/projects/${a.project_id}/comments`);
+      return { comment: all.find((m: any) => m.id === id) ?? { id } };
     } }),
   t({ name: 'add_part_used', title: 'Record a part used', access: 'write', idempotency: 'key',
     description: 'Record a part pulled from shop stock for a project. Send part_id (from search_parts) or a description.',

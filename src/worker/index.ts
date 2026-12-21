@@ -384,7 +384,7 @@ app.put('/api/projects/:id', requireAdmin, async (c) => {
 
 app.get('/api/projects/:id', async (c) => {
   const pid = id(c);
-  const p = found(await first(c, 'SELECT * FROM projects WHERE id = ?', pid));
+  const p = found(await first(c, 'SELECT *, (SELECT COUNT(*) FROM project_comments WHERE project_id = projects.id) AS comment_count FROM projects WHERE id = ?', pid));
   p.tasks = await all(c, `SELECT k.*, s.name AS supplier_name,
       (SELECT COALESCE(SUM(${minutesSql}), 0) / 60.0 FROM time_entries t WHERE t.task_id = k.id) AS hours,
       (SELECT COALESCE(SUM(ROUND(qty * unit_price_cents)), 0) FROM bill_lines WHERE task_id = k.id) AS billed_cents
@@ -515,7 +515,45 @@ app.delete('/api/photos/:id', async (c) => {
   const f = found(await first(c, 'SELECT * FROM photos WHERE id = ?', id(c)));
   if (!isAdmin(c) && f.uploaded_by !== c.get('user').id) bad('Only the person who added it, or the owner, can remove it.');
   await c.env.PHOTOS.delete(f.key);
-  await run(c, 'DELETE FROM photos WHERE id = ?', f.id);
+  await db(c).batch([
+    db(c).prepare('UPDATE projects SET cover_photo_id = NULL WHERE cover_photo_id = ?').bind(f.id),
+    db(c).prepare('DELETE FROM photos WHERE id = ?').bind(f.id),
+  ]);
+  return c.json({ ok: true });
+});
+
+/** Pick the photo shown across the top of the project page (or none). Anyone on the team can. */
+app.put('/api/projects/:id/cover', async (c) => {
+  const pid = id(c), photoId = num((await body(c)).photo_id);
+  found(await first(c, 'SELECT 1 FROM projects WHERE id = ?', pid));
+  if (photoId) {
+    const f = await first(c, 'SELECT content_type FROM photos WHERE id = ? AND project_id = ?', photoId, pid);
+    if (!f) bad("That photo isn't on this project.");
+    if (!f.content_type.startsWith('image/')) bad('Pick a photo, not a PDF.');
+  }
+  await run(c, 'UPDATE projects SET cover_photo_id = ? WHERE id = ?', photoId, pid);
+  return c.json({ ok: true });
+});
+
+// ---------- comments on a project (everyone on the team) ----------
+app.get('/api/projects/:id/comments', async (c) =>
+  c.json(await all(c, `SELECT m.id, m.body, m.created_at, m.edited_at, m.user_id, COALESCE(u.name, u.email) AS user_name
+    FROM project_comments m LEFT JOIN users u ON u.id = m.user_id WHERE m.project_id = ? ORDER BY m.created_at DESC, m.id DESC`, id(c))));
+app.post('/api/projects/:id/comments', async (c) => {
+  const pid = id(c);
+  found(await first(c, 'SELECT 1 FROM projects WHERE id = ?', pid));
+  return c.json({ id: await insert(c, 'INSERT INTO project_comments (project_id, user_id, body) VALUES (?, ?, ?)', pid, c.get('user').id, need((await body(c)).body, 'Note', 4000)) });
+});
+app.put('/api/comments/:id', async (c) => {
+  const m = found(await first(c, 'SELECT user_id FROM project_comments WHERE id = ?', id(c)));
+  if (m.user_id !== c.get('user').id) bad('Only the person who wrote a note can change it.');
+  await run(c, `UPDATE project_comments SET body = ?, edited_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`, need((await body(c)).body, 'Note', 4000), id(c));
+  return c.json({ ok: true });
+});
+app.delete('/api/comments/:id', async (c) => {
+  const m = found(await first(c, 'SELECT user_id FROM project_comments WHERE id = ?', id(c)));
+  if (!isAdmin(c) && m.user_id !== c.get('user').id) bad('Only the person who wrote it, or an owner, can delete a note.');
+  await run(c, 'DELETE FROM project_comments WHERE id = ?', id(c));
   return c.json({ ok: true });
 });
 
