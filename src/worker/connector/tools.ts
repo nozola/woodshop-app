@@ -115,7 +115,7 @@ export const TOOLS: Tool[] = [
     input: obj({}), output: out('overview', { type: 'object' }),
     run: async (_, api) => ({ overview: await api('GET', '/api/summary') }) }),
   t({ name: 'list_projects', title: 'List projects', access: 'read',
-    description: 'All projects with customer, contractor, status, due date, price, task counts, hours and job cost so far (labor, parts, outsourced).',
+    description: 'All projects with customer, contractor, status, due date, price, task counts, hours and job cost so far (labor, parts, outsourced). The built-in Shop project (is_shop = 1) holds time that is not for a customer and is never billed or quoted.',
     input: obj({ status: oneOf(['planned', 'active', 'on_hold', 'done'], 'Only projects with this status') }), output: list('projects', PROJECT_OUT),
     run: async (a, api) => ({ projects: filterBy(await api('GET', '/api/projects'), (p: any) => !a.status || p.status === a.status) }) }),
   t({ name: 'get_project', title: 'Get a project', access: 'read',
@@ -281,7 +281,7 @@ export const TOOLS: Tool[] = [
       return { bill: await api('GET', `/api/bills/${a.bill_id}`) };
     } }),
   t({ name: 'log_time', title: 'Log time worked', access: 'write', idempotency: 'key',
-    description: 'Add time someone worked on a project (and optionally one of its tasks). Default person: the connected owner. 24 hours at most per entry. The shop is on Mountain time.',
+    description: 'Add time someone worked on a project (and optionally one of its tasks). For shop time that is not for a customer (cleaning, maintenance, training, other), use the Shop project (the one with is_shop = 1 in list_projects); it is never billed. Default person: the connected owner. 24 hours at most per entry. The shop is on Mountain time.',
     input: obj({ project_id: int('Project id'), task_id: int('Task id on that project'), started_at: time('Start'), ended_at: time('End'),
       note: str('Note', 500), user_id: int('Person (from list_team)') }, ['project_id', 'started_at', 'ended_at']),
     output: out('time_entry', TIME_OUT),

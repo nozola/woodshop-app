@@ -261,6 +261,7 @@ async function saveQuote(c: Ctx, qid: number | null, b: any) {
   const projectId = num(b.project_id);
   const project = projectId ? found(await first(c, 'SELECT * FROM projects WHERE id = ?', projectId)) : null;
   // a quote for an existing project takes that project's customer, contractor and address
+  if (project?.is_shop) bad("Shop time can't be quoted. Pick a customer's project.");
   if (project) for (const k of ['customer_name', 'customer_email', 'customer_phone', 'address', 'gc_name', 'gc_phone', 'gc_email']) b[k] = project[k];
   // a quote for an existing project is named after it; one for a new project needs the new project's name
   const title = str(b.title, 200) ?? project?.name ?? bad('Project name is required.');
@@ -347,7 +348,7 @@ async function projectMoney(c: Ctx, pid: number) {
 }
 
 app.get('/api/projects', async (c) => {
-  const rows = await all(c, `SELECT p.id, p.name, p.customer_name, p.gc_name, p.status, p.due_on, p.price_cents, p.created_at,
+  const rows = await all(c, `SELECT p.id, p.name, p.customer_name, p.gc_name, p.status, p.due_on, p.price_cents, p.created_at, p.is_shop,
       (SELECT COUNT(*) FROM tasks k WHERE k.project_id = p.id) AS task_count,
       (SELECT COUNT(*) FROM tasks k WHERE k.project_id = p.id AND k.status = 'done') AS tasks_done,
       (SELECT COUNT(*) FROM photos f WHERE f.project_id = p.id) AS photo_count
@@ -366,9 +367,11 @@ app.post('/api/projects', requireAdmin, async (c) => c.json({ id: await insert(c
 
 app.put('/api/projects/:id', requireAdmin, async (c) => {
   const pid = id(c);
-  found(await first(c, 'SELECT 1 FROM projects WHERE id = ?', pid));
+  const old = found(await first(c, 'SELECT is_shop FROM projects WHERE id = ?', pid));
+  const fields = projectFields(await body(c));
+  if (old.is_shop) { fields[4] = 'active'; fields[5] = 0; } // the Shop project is never billed and never closes
   await run(c, 'UPDATE projects SET name = ?, customer_name = ?, customer_email = ?, customer_phone = ?, status = ?, price_cents = ?, due_on = ?, notes = ?, address = ?, gc_name = ?, gc_phone = ?, gc_email = ? WHERE id = ?',
-    ...projectFields(await body(c)), pid);
+    ...fields, pid);
   return c.json({ ok: true });
 });
 
@@ -385,7 +388,8 @@ app.get('/api/projects/:id', async (c) => {
 });
 
 // tasks
-const taskFields = (b: any) => {
+const taskFields = (b: any, shopProject = false) => {
+  if (shopProject) b = { ...b, kind: 'shop', billable: false }; // Shop tasks are done in the shop and never billed
   const kind = oneOf(b.kind, ['shop', 'outsourced'] as const, 'shop');
   return [need(b.name, 'Task name', 200), kind, kind === 'outsourced' ? num(b.supplier_id) : null, num(b.est_hours),
     kind === 'outsourced' && b.est_cost_cents !== '' && b.est_cost_cents != null ? cents(b.est_cost_cents) : null, oneOf(b.status, ['todo', 'doing', 'done'] as const, 'todo'),
@@ -393,21 +397,21 @@ const taskFields = (b: any) => {
 };
 app.post('/api/projects/:id/tasks', requireAdmin, async (c) => {
   const pid = id(c);
-  found(await first(c, 'SELECT 1 FROM projects WHERE id = ?', pid));
+  const p = found(await first(c, 'SELECT is_shop FROM projects WHERE id = ?', pid));
   const sort = (await first(c, 'SELECT COALESCE(MAX(sort), 0) + 1 AS s FROM tasks WHERE project_id = ?', pid)).s;
   return c.json({ id: await insert(c, 'INSERT INTO tasks (project_id, name, kind, supplier_id, est_hours, est_cost_cents, status, billable, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    pid, ...taskFields(await body(c)), sort) });
+    pid, ...taskFields(await body(c), !!p.is_shop), sort) });
 });
 app.get('/api/tasks/:id', requireAdmin, async (c) =>
   c.json(found(await first(c, 'SELECT k.*, s.name AS supplier_name FROM tasks k LEFT JOIN suppliers s ON s.id = k.supplier_id WHERE k.id = ?', id(c)))));
 app.put('/api/tasks/:id', async (c) => {
   const tid = id(c), b = await body(c);
-  const k = found(await first(c, 'SELECT * FROM tasks WHERE id = ?', tid));
+  const k = found(await first(c, 'SELECT k.*, p.is_shop FROM tasks k JOIN projects p ON p.id = k.project_id WHERE k.id = ?', tid));
   if (!isAdmin(c)) { // workers can only move a task along (to do / doing / done)
     await run(c, 'UPDATE tasks SET status = ? WHERE id = ?', oneOf(b.status, ['todo', 'doing', 'done'] as const, k.status), tid);
     return c.json({ ok: true });
   }
-  await run(c, 'UPDATE tasks SET name = ?, kind = ?, supplier_id = ?, est_hours = ?, est_cost_cents = ?, status = ?, billable = ? WHERE id = ?', ...taskFields({ ...k, ...b }), tid);
+  await run(c, 'UPDATE tasks SET name = ?, kind = ?, supplier_id = ?, est_hours = ?, est_cost_cents = ?, status = ?, billable = ? WHERE id = ?', ...taskFields({ ...k, ...b }, !!k.is_shop), tid);
   return c.json({ ok: true });
 });
 app.delete('/api/tasks/:id', requireAdmin, async (c) => {
@@ -515,7 +519,7 @@ const timeSelect = `SELECT t.id, t.user_id, u.name AS user_name, u.email AS user
 
 /** Projects and their in-shop tasks that time can go on. */
 app.get('/api/time/options', async (c) => {
-  const projects = await all(c, `SELECT id, name, status, customer_name FROM projects WHERE status IN ('active', 'planned') ORDER BY name`);
+  const projects = await all(c, `SELECT id, name, status, customer_name FROM projects WHERE status IN ('active', 'planned') ORDER BY is_shop DESC, name`);
   const tasks = await all(c, `SELECT k.id, k.project_id, k.name, k.status FROM tasks k JOIN projects p ON p.id = k.project_id
     WHERE p.status IN ('active', 'planned') AND k.kind = 'shop' ORDER BY k.sort, k.id`);
   return c.json(projects.map((p: any) => ({ ...p, tasks: tasks.filter((k: any) => k.project_id === p.id) })));
@@ -671,7 +675,7 @@ app.get('/api/summary', requireAdmin, async (c) => {
   const lost = await first(c, `SELECT COUNT(*) AS n FROM quotes WHERE status = 'lost' AND decided_on >= date('now', '-90 days')`);
   const bills = await first(c, `SELECT COUNT(*) AS n, COALESCE(SUM(${billTotal}), 0) AS cents,
       SUM(CASE WHEN due_date < date('now') THEN 1 ELSE 0 END) AS overdue FROM bills b WHERE paid_on IS NULL`);
-  const active = await first(c, `SELECT COUNT(*) AS n FROM projects WHERE status = 'active'`);
+  const active = await first(c, `SELECT COUNT(*) AS n FROM projects WHERE status = 'active' AND is_shop = 0`);
   const running = await all(c, `${timeSelect} WHERE t.ended_at IS NULL ORDER BY t.started_at`);
   return c.json({ open_quotes: quotes, won_90: won.n, lost_90: lost.n, unpaid_bills: bills, active_projects: active.n, clocked_in: running });
 });

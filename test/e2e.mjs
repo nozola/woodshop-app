@@ -335,6 +335,55 @@ await test('bills: log a supplier bill for the project, prices update, sent-out 
   assert.match(hist[0].source, /A-100/);
 });
 
+await test('shop time: the built-in Shop project has non-billable tasks and is not a customer job', async () => {
+  // the worker picks Shop (first in the list) and logs cleaning
+  await worker.goto(`${BASE}/time`);
+  await worker.locator('.clock').waitFor();
+  const first = await field(worker, 'Project').locator('option').nth(1).textContent();
+  assert.equal(first, 'Shop', 'Shop is first in the project list');
+  await field(worker, 'Project').selectOption({ label: 'Shop' });
+  const tasks = await field(worker, 'Task').locator('option').allTextContents();
+  for (const n of ['Cleaning', 'Maintenance', 'Training', 'Other']) assert.ok(tasks.includes(n), `${n} is a Shop task`);
+  await field(worker, 'Task').selectOption({ label: 'Cleaning' });
+  await worker.getByRole('button', { name: 'Start' }).click();
+  await worker.getByText('Clocked in since').waitFor();
+  await worker.getByRole('button', { name: 'Stop' }).click();
+  await worker.getByRole('button', { name: 'Start' }).waitFor();
+  const shopId = (await call(owner, '/api/projects')).json.find((p) => p.is_shop).id;
+  await call(owner, '/api/time', { body: { project_id: shopId, task_id: (await call(owner, `/api/projects/${shopId}`)).json.tasks.find((k) => k.name === 'Training').id,
+    started_at: '2026-12-15T15:00:00Z', ended_at: '2026-12-15T17:00:00Z', note: 'Router table safety' } });
+  // the owner sees it on its own card, not with the customer jobs
+  await owner.locator('.menu').getByRole('link', { name: 'Projects' }).click();
+  await owner.locator('.shop-card').getByText('2.0 hrs').waitFor();
+  assert.equal(await owner.locator('.report tr', { hasText: /^Shop/ }).count(), 0, 'Shop is not in the job list');
+  await owner.locator('.shop-card').click();
+  await owner.locator('h1', { hasText: 'Shop' }).waitFor();
+  assert.equal(await owner.getByRole('button', { name: 'Edit project' }).count(), 0);
+  assert.equal(await owner.getByRole('tab', { name: 'Quotes' }).count(), 0);
+  for (const n of ['Cleaning', 'Maintenance', 'Training', 'Other']) await owner.locator('tr', { hasText: n }).getByText('Not billable').waitFor();
+  // a new Shop task is never billable, the Shop can't be quoted or closed
+  const added = (await call(owner, `/api/projects/${shopId}/tasks`, { body: { name: 'Sharpening', billable: true, kind: 'outsourced' } })).json.id;
+  const sharpen = (await call(owner, `/api/projects/${shopId}`)).json.tasks.find((k) => k.id === added);
+  assert.equal(sharpen.billable, 0);
+  assert.equal(sharpen.kind, 'shop');
+  const q = await call(owner, '/api/quotes', { body: { project_id: shopId, lines: [] } });
+  assert.equal(q.status, 400);
+  assert.match(q.json.error, /Shop time can't be quoted/);
+  await call(owner, `/api/projects/${shopId}`, { method: 'PUT', body: { name: 'Shop', status: 'done', price_cents: 50000 } });
+  const after = (await call(owner, `/api/projects/${shopId}`)).json;
+  assert.equal(after.status, 'active');
+  assert.equal(after.price_cents, 0);
+  // not offered for quotes, not counted as an active job
+  await owner.locator('.menu').getByRole('link', { name: 'Quotes' }).click();
+  await owner.getByRole('button', { name: 'New quote' }).click();
+  const opts = await panel(owner).locator('select').first().locator('option').allTextContents();
+  assert.ok(!opts.includes('Shop'), 'Shop is not offered for quotes');
+  await panel(owner).getByRole('button', { name: 'Close' }).click();
+  const summary = (await call(owner, '/api/summary')).json;
+  const jobs = (await call(owner, '/api/projects')).json.filter((p) => p.status === 'active' && !p.is_shop).length;
+  assert.equal(summary.active_projects, jobs);
+});
+
 await test('the project shows what it really cost', async () => {
   const p = (await call(owner, `/api/projects/${projectId}`)).json;
   // labor: Sam 2h at $30 (+ a few seconds of timer) + owner 1h at $40 = ~$100

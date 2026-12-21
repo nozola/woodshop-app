@@ -81,6 +81,12 @@ h1, h2, h3 { margin: 0; }
 .stat .value.bad { color: var(--danger); }
 .stat .value.good { color: var(--success); }
 .stat .sub { font-size: .82rem; color: var(--text-muted); }
+/* the built-in Shop project, above the job list on the Projects page */
+.shop-card { display: flex; align-items: center; gap: 16px; color: var(--text); padding: 14px 20px; }
+.shop-card:hover { border-color: var(--accent); }
+.shop-card b { color: var(--accent); }
+.shop-card .sub { display: block; font-size: .82rem; color: var(--text-muted); }
+.shop-card .num { margin-left: auto; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .kv { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: .92rem; }
 .kv dt { color: var(--text-muted); }

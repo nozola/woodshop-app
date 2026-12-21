@@ -111,7 +111,7 @@ _No inputs._
 
 ### `list_projects`: List projects
 
-All projects with customer, contractor, status, due date, price, task counts, hours and job cost so far (labor, parts, outsourced).
+All projects with customer, contractor, status, due date, price, task counts, hours and job cost so far (labor, parts, outsourced). The built-in Shop project (is_shop = 1) holds time that is not for a customer and is never billed or quoted.
 
 - **Access:** read (scope `shop.read`)
 - **MCP:** tool `list_projects` · **REST:** `GET` or `POST` `/v1/tools/list_projects`
@@ -572,7 +572,7 @@ Mark a bill paid on a day (default today). Safe to repeat.
 
 ### `log_time`: Log time worked
 
-Add time someone worked on a project (and optionally one of its tasks). Default person: the connected owner. 24 hours at most per entry. The shop is on Mountain time.
+Add time someone worked on a project (and optionally one of its tasks). For shop time that is not for a customer (cleaning, maintenance, training, other), use the Shop project (the one with is_shop = 1 in list_projects); it is never billed. Default person: the connected owner. 24 hours at most per entry. The shop is on Mountain time.
 
 - **Access:** write (scope `shop.write`) · **Idempotent with a key:** send `idempotency_key` (or the `Idempotency-Key` header)
 - **MCP:** tool `log_time` · **REST:** `POST` `/v1/tools/log_time`

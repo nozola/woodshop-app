@@ -9,12 +9,12 @@ import { shrinkPhoto } from './shrink';
 
 interface Money { hours: number; nonbillable_hours: number; labor_cents: number; parts_cents: number; outsourced_cents: number; cost_cents: number }
 interface ProjectRow extends Partial<Money> { id: number; name: string; customer_name: string | null; gc_name: string | null; status: string; due_on: string | null; price_cents?: number;
-  task_count: number; tasks_done: number; photo_count: number }
+  task_count: number; tasks_done: number; photo_count: number; is_shop: number }
 interface Task { id: number; name: string; kind: 'shop' | 'outsourced'; supplier_id: number | null; supplier_name: string | null; est_hours: number | null;
   est_cost_cents?: number | null; billed_cents?: number; status: 'todo' | 'doing' | 'done'; hours: number; billable: number }
 interface Project { id: number; name: string; customer_name: string | null; customer_email: string | null; customer_phone: string | null; status: string;
   address: string | null; gc_name: string | null; gc_phone?: string | null; gc_email?: string | null;
-  price_cents?: number; due_on: string | null; notes: string | null; quote_id: number | null; tasks: Task[]; money?: Money }
+  price_cents?: number; due_on: string | null; notes: string | null; quote_id: number | null; is_shop: number; tasks: Task[]; money?: Money }
 
 const STATUS: [string, string][] = [['active', 'Active'], ['planned', 'Planned'], ['on_hold', 'On hold'], ['done', 'Done']];
 
@@ -23,14 +23,22 @@ export function ProjectsPage({ me }: { me: Me }) {
   const [tab, setTab] = useState('active');
   const [adding, setAdding] = useState(false);
   const { data, error, reload } = useLoad(() => api<ProjectRow[]>('/api/projects'));
-  const rows = (data ?? []).filter((p) => tab === 'all' || p.status === tab);
-  const count = (s: string) => (data ?? []).filter((p) => p.status === s).length;
+  const shop = data?.find((p) => p.is_shop);
+  const jobs = (data ?? []).filter((p) => !p.is_shop);
+  const rows = jobs.filter((p) => tab === 'all' || p.status === tab);
+  const count = (s: string) => jobs.filter((p) => p.status === s).length;
   return (
     <div className="page">
       <div className="toolbar">
         <h1 className="section-title">Projects</h1>
         {admin && <div className="toolbar-right"><button className="btn primary" onClick={() => setAdding(true)}>New project</button></div>}
       </div>
+      {shop && (
+        <Link to={`/projects/${shop.id}`} className="block shop-card">
+          <div><b>Shop</b><span className="sub">Cleaning, maintenance, training and other time that isn't for a customer. Never billed.</span></div>
+          <div className="num">{shop.hours != null && <>{shop.hours.toFixed(1)} hrs</>}{admin && shop.cost_cents != null && <span className="sub">{money(shop.cost_cents, { whole: true })} cost</span>}</div>
+        </Link>
+      )}
       <Tabs value={tab} onChange={setTab} options={[...STATUS.map(([v, l]) => [v, l, count(v)] as [string, string, number]), ['all', 'All']]} />
       {error && <div className="error">{error}</div>}
       <section className="block flush">
@@ -118,11 +126,18 @@ export function ProjectPage({ id, me }: { id: number; me: Me }) {
     <div className="page">
       <div className="crumb"><Link to="/projects">Projects</Link></div>
       <div className="toolbar">
-        <h1 className="section-title">{p.name}</h1><Pill s={p.status} />
-        {admin && <div className="toolbar-right"><button className="btn" onClick={() => setEditing(true)}>Edit project</button></div>}
+        <h1 className="section-title">{p.name}</h1>{p.is_shop ? <Pill s="nonbillable" /> : <Pill s={p.status} />}
+        {admin && !p.is_shop && <div className="toolbar-right"><button className="btn" onClick={() => setEditing(true)}>Edit project</button></div>}
       </div>
 
-      {admin && m && (
+      {admin && m && !!p.is_shop && (
+        <div className="stats">
+          <div className="stat"><div className="label">Hours</div><div className="value">{m.hours.toFixed(1)}</div><div className="sub">All time</div></div>
+          <div className="stat"><div className="label">Cost</div><div className="value">{money(m.cost_cents, { whole: true })}</div>
+            <div className="sub">Labor {money(m.labor_cents, { whole: true })} · Parts {money(m.parts_cents, { whole: true })}</div></div>
+        </div>
+      )}
+      {admin && m && !p.is_shop && (
         <div className="stats">
           <div className="stat"><div className="label">Price</div><div className="value">{money(p.price_cents, { whole: true })}</div>
             <div className="sub"><button className="link" onClick={() => changeTab('quotes')}>{p.quote_id ? 'From quotes' : 'Quotes'}</button></div></div>
@@ -147,12 +162,12 @@ export function ProjectPage({ id, me }: { id: number; me: Me }) {
         </section>
       )}
 
-      <Tabs value={tab} onChange={changeTab} options={[['tasks', 'Tasks', p.tasks.length], ['time', 'Time'], ['parts', 'Parts'], ['photos', 'Photos'], ...(admin ? [['quotes', 'Quotes'] as [Tab, string]] : [])]} />
+      <Tabs value={tab} onChange={changeTab} options={[['tasks', 'Tasks', p.tasks.length], ['time', 'Time'], ['parts', 'Parts'], ['photos', 'Photos'], ...(admin && !p.is_shop ? [['quotes', 'Quotes'] as [Tab, string]] : [])]} />
       {tab === 'tasks' && <TasksTab p={p} admin={admin} reload={reload} />}
       {tab === 'time' && <TimeTab p={p} me={me} reload={reload} />}
       {tab === 'parts' && <PartsTab p={p} admin={admin} me={me} reload={reload} />}
       {tab === 'photos' && <PhotosTab projectId={p.id} me={me} />}
-      {tab === 'quotes' && admin && <QuotesTab p={p} reload={reload} />}
+      {tab === 'quotes' && admin && !p.is_shop && <QuotesTab p={p} reload={reload} />}
       {editing && <ProjectPanel project={p} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />}
     </div>
   );
@@ -169,29 +184,30 @@ function TasksTab({ p, admin, reload }: { p: Project; admin: boolean; reload: ()
       {p.tasks.length > 0 && (
         <div className="grid-card" style={{ marginTop: 12 }}>
           <table className="report">
-            <thead><tr><th>Task</th><th className="num">Hours</th>{admin && <th className="num hide-phone">Outside cost</th>}<th>Status</th></tr></thead>
+            <thead><tr><th>Task</th><th className="num">Hours</th>{admin && !p.is_shop && <th className="num hide-phone">Outside cost</th>}{!p.is_shop && <th>Status</th>}</tr></thead>
             <tbody>
               {p.tasks.map((t) => (
                 <tr key={t.id}>
                   <td>
                     {admin ? <button className="link" onClick={() => setEdit(t)}>{t.name}</button> : t.name}
-                    <span className="sub">{t.kind === 'outsourced' ? <><Pill s="outsourced" /> {t.supplier_name ?? 'Outside shop not picked'}</> : 'In shop'}{!t.billable && <> <Pill s="nonbillable" /></>}</span>
+                    {!p.is_shop && <span className="sub">{t.kind === 'outsourced' ? <><Pill s="outsourced" /> {t.supplier_name ?? 'Outside shop not picked'}</> : 'In shop'}{!t.billable && <> <Pill s="nonbillable" /></>}</span>}
+                    {!!p.is_shop && <span className="sub"><Pill s="nonbillable" /></span>}
                   </td>
                   <td className="num">{t.kind === 'shop' ? <>{t.hours.toFixed(1)}{t.est_hours != null && <span className="sub">of {t.est_hours}</span>}</> : '–'}</td>
-                  {admin && <td className="num hide-phone">{t.kind === 'outsourced' ? <>{money(t.billed_cents || t.est_cost_cents)}<span className="sub">{t.billed_cents ? 'billed' : t.est_cost_cents != null ? 'expected' : ''}</span></> : ''}</td>}
-                  <td><Segmented small value={t.status} onChange={(v) => setStatus(t, v)} options={[['todo', 'To do'], ['doing', 'Doing'], ['done', 'Done']]} /></td>
+                  {admin && !p.is_shop && <td className="num hide-phone">{t.kind === 'outsourced' ? <>{money(t.billed_cents || t.est_cost_cents)}<span className="sub">{t.billed_cents ? 'billed' : t.est_cost_cents != null ? 'expected' : ''}</span></> : ''}</td>}
+                  {!p.is_shop && <td><Segmented small value={t.status} onChange={(v) => setStatus(t, v)} options={[['todo', 'To do'], ['doing', 'Doing'], ['done', 'Done']]} /></td>}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      {edit && <TaskPanel projectId={p.id} task={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); reload(); }} />}
+      {edit && <TaskPanel projectId={p.id} shop={!!p.is_shop} task={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); reload(); }} />}
     </section>
   );
 }
 
-function TaskPanel({ projectId, task, onClose, onSaved }: { projectId: number; task: Partial<Task>; onClose: () => void; onSaved: () => void }) {
+function TaskPanel({ projectId, shop, task, onClose, onSaved }: { projectId: number; shop: boolean; task: Partial<Task>; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState({ name: task.name ?? '', kind: task.kind ?? 'shop', supplier_id: task.supplier_id ? String(task.supplier_id) : '',
     est_hours: task.est_hours != null ? String(task.est_hours) : '', est_cost_cents: task.est_cost_cents ?? null as number | null, status: task.status ?? 'todo',
     billable: task.billable === undefined ? true : !!task.billable });
@@ -209,6 +225,7 @@ function TaskPanel({ projectId, task, onClose, onSaved }: { projectId: number; t
         <span className="grow" />{task.id && <button className="btn danger" disabled={busy} onClick={del}>Delete</button>}</>}>
       <div className="fields">
         <Field label="Task" full><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Glue up top" /></Field>
+        {shop ? <p className="muted small" style={{ margin: 0 }}>Shop tasks are never billed. Their time counts as shop cost.</p> : <>
         <Field label="Who does it" full group>
           <Segmented value={f.kind} onChange={(v) => setF({ ...f, kind: v })} options={[['shop', 'We do it'], ['outsourced', 'Sent out']]} />
         </Field>
@@ -227,6 +244,7 @@ function TaskPanel({ projectId, task, onClose, onSaved }: { projectId: number; t
           </Field>
           <Field label="Expected cost" hint="Their bill replaces this once it's logged."><MoneyInput cents={f.est_cost_cents} onChange={(c) => setF({ ...f, est_cost_cents: c })} /></Field>
         </>)}
+        </>}
       </div>
       {error && <div className="error">{error}</div>}
     </SidePanel>

@@ -9,7 +9,7 @@ interface Summary { open_quotes: { n: number; cents: number }; won_90: number; l
 export function HomePage() {
   const { data: s, error } = useLoad(() => api<Summary>('/api/summary'));
   const projects = useLoad(() => api<any[]>('/api/projects'));
-  const active = (projects.data ?? []).filter((p) => p.status === 'active');
+  const active = (projects.data ?? []).filter((p) => p.status === 'active' && !p.is_shop);
   return (
     <div className="page">
       <div className="toolbar"><h1 className="section-title">Home</h1></div>
