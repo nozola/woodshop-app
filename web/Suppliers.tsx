@@ -3,6 +3,7 @@ import { api, dateFmt, money } from './api';
 import { Field, Icon, MoneyInput, Pill, Segmented, SidePanel, Tabs, useBusy, useLoad } from './ui';
 import { Link, navigate } from './App';
 import { BillPanel, billState } from './Bills';
+import { PriceListPanel } from './PriceList';
 
 interface Supplier { id: number; name: string; kind: 'supplier' | 'outside_shop'; contact: string | null; phone: string | null; email: string | null; website: string | null;
   notes: string | null; archived: number; part_count?: number; unpaid_cents?: number }
@@ -120,6 +121,7 @@ export function SupplierPage({ id }: { id: number }) {
   const [part, setPart] = useState<Partial<Part> | null>(null);
   const [bill, setBill] = useState<number | 'new' | null>(null);
   const [showHidden, setShowHidden] = useState(false);
+  const [upload, setUpload] = useState(false);
   if (error) return <div className="page"><div className="error">{error}</div></div>;
   if (!s) return null;
   const parts = s.parts.filter((p) => showHidden || !p.archived);
@@ -144,6 +146,7 @@ export function SupplierPage({ id }: { id: number }) {
       <section className="block flush">
         <h3>Parts and prices<span className="right btn-row">
           {s.parts.some((p) => p.archived) && <button className="link small" onClick={() => setShowHidden(!showHidden)}>{showHidden ? 'Hide old parts' : 'Show old parts'}</button>}
+          <button className="btn sm" onClick={() => setUpload(true)}>Upload price list</button>
           <button className="btn sm primary" onClick={() => setPart({})}><Icon name="plus" />Add part</button></span></h3>
         {!parts.length && <div className="empty">No parts yet.</div>}
         {parts.length > 0 && (
@@ -185,6 +188,7 @@ export function SupplierPage({ id }: { id: number }) {
       {editing && <SupplierPanel supplier={s} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />}
       {part && <PartPanel supplierId={s.id} part={part} onClose={() => setPart(null)} onSaved={() => { setPart(null); reload(); }} />}
       {bill && <BillPanel id={bill === 'new' ? null : bill} supplierId={s.id} onClose={() => setBill(null)} onSaved={(nid) => { reload(); setBill(nid ?? null); }} />}
+      {upload && <PriceListPanel supplierId={s.id} supplierName={s.name} onClose={() => setUpload(false)} onSaved={reload} />}
     </div>
   );
 }

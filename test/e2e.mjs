@@ -436,6 +436,45 @@ await test('quotes can be marked lost, and a won quote cannot be deleted', async
   assert.ok(id);
 });
 
+await test('a supplier price list updates prices by part number or name and adds new parts', async () => {
+  const sid = (await call(owner, '/api/suppliers', { body: { name: 'Mountain Lumber' } })).json.id;
+  await call(owner, `/api/suppliers/${sid}/parts`, { body: { name: 'Cherry 4/4', sku: 'CH-44', unit: 'bf', price_cents: 800 } });
+  await call(owner, `/api/suppliers/${sid}/parts`, { body: { name: 'Maple 4/4', unit: 'bf', price_cents: 600 } });
+  await call(owner, `/api/suppliers/${sid}/parts`, { body: { name: 'Hinges', unit: 'pair', price_cents: 1200 } });
+  // a worker can't upload prices
+  assert.equal((await call(worker, `/api/suppliers/${sid}/import`, { body: { rows: [{ name: 'Hinges', price_cents: 1 }] } })).status, 403);
+  await owner.goto(`${BASE}/suppliers/${sid}`);
+  await owner.getByRole('button', { name: 'Upload price list' }).click();
+  const sp = panel(owner);
+  const csv = 'Item #,Description,UOM,Your Price\nch-44,"Cherry, 4/4 FAS",BF,"$8.75"\n,Maple 4/4,BF,6.00\nBN-9,"Brad nails 18ga, 5000",box,"$1,234.50"\n,Junk row,,\n';
+  await sp.locator('input[type=file]').setInputFiles({ name: 'prices.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await sp.getByText('prices.csv: 4 rows').waitFor();
+  assert.equal(await field(sp, 'Price').inputValue(), '3');
+  assert.equal(await field(sp, 'Their part number').inputValue(), '0');
+  await sp.getByText('$1,234.50').waitFor();
+  await sp.getByText('1 rows have no name or price').waitFor();
+  await sp.getByRole('button', { name: 'Update 3 parts' }).click();
+  await sp.getByText('1 price changed, 1 new part added, 1 already up to date').waitFor();
+  await sp.getByRole('button', { name: 'Done' }).click();
+  await owner.locator('tr', { hasText: 'Cherry 4/4' }).getByText('$8.75').waitFor();
+  await owner.locator('tr', { hasText: 'Brad nails 18ga, 5000' }).getByText('$1,234.50').waitFor();
+  await owner.locator('tr', { hasText: 'Hinges' }).getByText('$12.00').waitFor();
+  const parts = (await call(owner, `/api/suppliers/${sid}`)).json.parts;
+  const cherry = parts.find((p) => p.sku === 'CH-44');
+  const hist = (await call(owner, `/api/parts/${cherry.id}/history`)).json;
+  assert.ok(hist.some((h) => h.price_cents === 875 && /^price list/.test(h.source ?? '')), 'price history should note the price list');
+  assert.ok(hist.some((h) => h.price_cents === 800), 'old price kept in history');
+  // turning off "add new" only updates what we already have
+  await owner.getByRole('button', { name: 'Upload price list' }).click();
+  await panel(owner).locator('input[type=file]').setInputFiles({ name: 'p2.csv', mimeType: 'text/csv', buffer: Buffer.from('Name\tPrice\nMaple 4/4\t6.50\nOak 4/4\t5.00\n') });
+  await panel(owner).locator('input.switch').uncheck();
+  await panel(owner).getByRole('button', { name: 'Update 2 parts' }).click();
+  await panel(owner).getByText('1 price changed, 0 new parts added, 0 already up to date, 1 skipped').waitFor();
+  await panel(owner).getByRole('button', { name: 'Done' }).click();
+  await owner.locator('tr', { hasText: 'Maple 4/4' }).getByText('$6.50').waitFor();
+  assert.equal(await owner.locator('tr', { hasText: 'Oak 4/4' }).count(), 0);
+});
+
 await test('a turned-off person is signed out', async () => {
   const sam = (await call(owner, '/api/users')).json.find((u) => u.email === 'sam@example.com');
   await call(owner, `/api/users/${sam.id}`, { method: 'PATCH', body: { role: 'none' } });

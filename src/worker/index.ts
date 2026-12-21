@@ -139,6 +139,60 @@ app.post('/api/suppliers/:id/parts', requireAdmin, async (c) => {
   return c.json({ id: pid });
 });
 
+/** Upload a supplier's price list: matches by their part number, then by name; updates prices (with history) and can add new parts. */
+app.post('/api/suppliers/:id/import', requireAdmin, async (c) => {
+  const sid = id(c), b = await body(c);
+  found(await first(c, 'SELECT 1 FROM suppliers WHERE id = ?', sid));
+  const rows: any[] = Array.isArray(b.rows) ? b.rows : [];
+  if (!rows.length) bad('The price list has no rows.');
+  if (rows.length > 5000) bad('That price list is too long (5,000 rows max). Split it into smaller files.');
+  const addNew = b.add_new !== false;
+  const source = `price list ${new Date().toISOString().slice(0, 10)}`;
+  const existing = await all(c, 'SELECT id, name, sku, price_cents, archived FROM supplier_parts WHERE supplier_id = ?', sid);
+  const bySku = new Map<string, any>(), byName = new Map<string, any>();
+  for (const p of existing) {
+    if (p.sku) bySku.set(String(p.sku).trim().toLowerCase(), p);
+    byName.set(String(p.name).trim().toLowerCase(), p);
+  }
+  const groups: D1PreparedStatement[][] = []; // each group runs in one batch (a new part and its first price stay together)
+  const counts = { updated: 0, added: 0, unchanged: 0, skipped: 0 };
+  const seen = new Set<number>();
+  for (const r of rows) {
+    const name = str(r.name, 200), sku = str(r.sku, 60), unit = str(r.unit, 20);
+    const price = num(r.price_cents);
+    if ((!name && !sku) || price == null || price < 0) { counts.skipped++; continue; }
+    const match = (sku && bySku.get(sku.toLowerCase())) || (name && byName.get(name.toLowerCase()));
+    if (match) {
+      if (seen.has(match.id)) { counts.skipped++; continue; } // same part twice in one file: keep the first
+      seen.add(match.id);
+      const p = Math.round(price);
+      if (p === match.price_cents && !match.archived) { counts.unchanged++; continue; }
+      const g = [db(c).prepare(`UPDATE supplier_parts SET price_cents = ?, archived = 0, sku = COALESCE(sku, ?), unit = COALESCE(?, unit),
+          price_updated_at = CASE WHEN price_cents = ? THEN price_updated_at ELSE datetime('now') END WHERE id = ?`).bind(p, sku, unit, p, match.id)];
+      if (p !== match.price_cents) g.push(db(c).prepare('INSERT INTO part_price_history (part_id, price_cents, source) VALUES (?, ?, ?)').bind(match.id, p, source));
+      groups.push(g);
+      counts.updated++;
+    } else if (addNew) {
+      const p = Math.round(price);
+      groups.push([
+        db(c).prepare('INSERT INTO supplier_parts (supplier_id, name, sku, unit, price_cents) VALUES (?, ?, ?, ?, ?)').bind(sid, name ?? sku, sku, unit ?? 'each', p),
+        db(c).prepare('INSERT INTO part_price_history (part_id, price_cents, source) VALUES (last_insert_rowid(), ?, ?)').bind(p, source),
+      ]);
+      const added = { id: -1, name: name ?? sku, sku, price_cents: p, archived: 0 };
+      if (sku) bySku.set(sku.toLowerCase(), added);
+      byName.set(String(name ?? sku).toLowerCase(), added);
+      counts.added++;
+    } else counts.skipped++;
+  }
+  let chunk: D1PreparedStatement[] = [];
+  for (const g of groups) {
+    chunk.push(...g);
+    if (chunk.length >= 100) { await db(c).batch(chunk); chunk = []; }
+  }
+  if (chunk.length) await db(c).batch(chunk);
+  return c.json(counts);
+});
+
 app.put('/api/parts/:id', requireAdmin, async (c) => {
   const pid = id(c), b = await body(c);
   const p = found(await first(c, 'SELECT * FROM supplier_parts WHERE id = ?', pid));
