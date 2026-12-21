@@ -760,6 +760,42 @@ await test('AI connector: sign-in endpoints have a speed limit', async () => {
   assert.equal(limited.headers.get('retry-after'), '60');
 });
 
+await test('reports: owners see how the business is doing; workers cannot', async () => {
+  assert.equal((await call(worker, '/api/reports?from=2026-01-01&to=2026-02-01')).status, 403);
+  // finishing a job records the day; reopening clears it
+  const mud = (await call(owner, '/api/projects')).json.find((p) => p.name === 'Mudroom bench');
+  const full = (await call(owner, `/api/projects/${mud.id}`)).json;
+  await call(owner, `/api/projects/${mud.id}`, { method: 'PUT', body: { ...full, status: 'done' } });
+  const done = (await call(owner, `/api/projects/${mud.id}`)).json;
+  assert.equal(done.completed_on, new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' }));
+  await owner.goto(`${BASE}/home`);
+  await owner.getByRole('tab', { name: 'Reports' }).click();
+  await owner.waitForURL(/tab=reports/);
+  await owner.getByRole('button', { name: '12 months' }).click();
+  const won = (await call(owner, '/api/quotes')).json.filter((q) => q.status === 'won').reduce((t, q) => t + q.total_cents, 0);
+  const sales = owner.locator('.stat', { hasText: 'Sales won' });
+  await sales.locator('.value').getByText('$' + Math.round(won / 100).toLocaleString('en-US')).waitFor();
+  await owner.locator('.stat', { hasText: 'Profit on finished jobs' }).getByText('1 finished').waitFor();
+  await owner.locator('.block', { hasText: 'Finished jobs' }).locator('tr', { hasText: 'Mudroom bench' }).waitFor();
+  await owner.locator('.block', { hasText: 'Open jobs' }).locator('tr', { hasText: 'Walnut dining table' }).waitFor();
+  assert.equal(await owner.locator('.block', { hasText: 'Open jobs' }).locator('tr', { hasText: /^Shop/ }).count(), 0, 'Shop is not a job');
+  await owner.locator('.block', { hasText: 'Team hours' }).locator('tr', { hasText: 'Sam Sander' }).waitFor();
+  await owner.locator('.block', { hasText: 'Best customers' }).getByText('Sam Rivers').waitFor();
+  assert.equal(await owner.locator('.chart svg path.sales').count(), 12);
+  await owner.locator('.chart svg').hover({ position: { x: 600, y: 120 } });
+  await owner.locator('.chart-tip').getByText('Sales won').waitFor();
+  await shot(owner, 'reports');
+  await owner.getByRole('button', { name: 'Show as table' }).click();
+  assert.equal(await owner.locator('.block', { hasText: 'last 12 months' }).locator('tbody tr').count(), 12);
+  // the same numbers for an AI connection
+  const api = (await call(owner, `/api/reports?from=2026-01-01&to=${new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10)}`)).json;
+  assert.equal(api.monthly.length, 12);
+  assert.ok(api.now.hours > 0 && api.now.shop_hours > 0, 'hours and shop hours counted');
+  // reopen
+  await call(owner, `/api/projects/${mud.id}`, { method: 'PUT', body: { ...full, status: 'active' } });
+  assert.equal((await call(owner, `/api/projects/${mud.id}`)).json.completed_on, null);
+});
+
 await test('a turned-off person is signed out', async () => {
   const sam = (await call(owner, '/api/users')).json.find((u) => u.email === 'sam@example.com');
   await call(owner, `/api/users/${sam.id}`, { method: 'PATCH', body: { role: 'none' } });
@@ -794,6 +830,10 @@ await test('phone (390px): pages fit, Menu is at the bottom, side panel is full 
   await p.goto(`${BASE}/time`);
   await p.getByRole('button', { name: 'Start' }).waitFor();
   await shot(p, 'phone-time');
+  await p.goto(`${BASE}/home?tab=reports`);
+  await p.locator('.chart svg').waitFor();
+  await noSideScroll(p);
+  await shot(p, 'phone-reports');
   await p.goto(`${BASE}/quotes`);
   await p.getByRole('button', { name: 'New quote' }).click();
   const sp = await p.locator('.side-panel').boundingBox();

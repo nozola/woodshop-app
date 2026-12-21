@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { api, hm, money, timeFmt } from './api';
-import { useLoad } from './ui';
+import { Tabs, useLoad } from './ui';
+import { ReportsTab } from './Reports';
 import { Link, navigate } from './App';
 import type { Entry } from './Time';
 
@@ -10,9 +12,13 @@ export function HomePage() {
   const { data: s, error } = useLoad(() => api<Summary>('/api/summary'));
   const projects = useLoad(() => api<any[]>('/api/projects'));
   const active = (projects.data ?? []).filter((p) => p.status === 'active' && !p.is_shop);
+  const [tab, setTab] = useState<'today' | 'reports'>(() => (new URLSearchParams(location.search).get('tab') === 'reports' ? 'reports' : 'today'));
+  const changeTab = (t: 'today' | 'reports') => { setTab(t); history.replaceState(null, '', t === 'reports' ? '/home?tab=reports' : '/home'); };
   return (
     <div className="page">
       <div className="toolbar"><h1 className="section-title">Home</h1></div>
+      <Tabs value={tab} onChange={changeTab} options={[['today', 'Today'], ['reports', 'Reports']]} />
+      {tab === 'reports' ? <ReportsTab /> : <>
       {error && <div className="error">{error}</div>}
       {s && (
         <div className="stats">
@@ -59,6 +65,7 @@ export function HomePage() {
           </div>
         )}
       </section>
+      </>}
     </div>
   );
 }

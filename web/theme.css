@@ -249,3 +249,35 @@ input[type='file'] { padding: 7px; }
 }
 a.stat { text-decoration: none !important; color: inherit; transition: border-color .15s; }
 a.stat:hover { border-color: var(--border-strong); }
+
+/* ---------- Reports (Home > Reports) ---------- */
+.report-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.report-bar .segmented { flex-wrap: wrap; }
+.change { font-weight: 600; }
+.change.up { color: var(--success); }
+.change.down { color: var(--danger); }
+td.neg { color: var(--danger); }
+.report-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+/* chart: sales green and costs violet (checked for color blindness); text stays in text colors */
+.chart-head { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .85rem; color: var(--text-muted); margin: 8px 0 4px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.sw.sales, .chart .sales { background: #2e8b57; fill: #2e8b57; }
+.sw.costs, .chart .costs { background: #6a4ce2; fill: #6a4ce2; }
+.chart { position: relative; width: 100%; overflow: hidden; }
+.chart svg { display: block; }
+.chart .grid { stroke: var(--border); stroke-width: 1; }
+.chart .axis { stroke: var(--text-muted); stroke-width: 1; opacity: .5; }
+.chart .tick { fill: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .band { fill: var(--accent-soft); }
+.chart-tip { position: absolute; top: 6px; transform: translateX(-50%); pointer-events: none; background: var(--surface); border: 1px solid var(--border);
+  box-shadow: var(--shadow); border-radius: 8px; padding: 8px 10px; font-size: .82rem; min-width: 170px; }
+.chart-tip div { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+.chart-tip div span { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; }
+.report-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 760px) {
+  .report-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .report-bar .segmented { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  .report-bar .segmented button { white-space: nowrap; }
+}

@@ -94,7 +94,7 @@ OAuth endpoints return the standard OAuth errors (`invalid_grant`, `invalid_clie
 
 ## Tools
 
-29 tools: 14 read (scope `shop.read`) and 15 write (scope `shop.write`). Outputs use the same field names as the app, with money in dollars (`price`, `total`, `unit_price`, …).
+30 tools: 15 read (scope `shop.read`) and 15 write (scope `shop.write`). Outputs use the same field names as the app, with money in dollars (`price`, `total`, `unit_price`, …).
 Records carry more fields than listed; the full schemas are in `GET /v1/tools`, `GET /v1/openapi.json` and MCP `tools/list`.
 
 ## Read tools
@@ -108,6 +108,19 @@ Shop at a glance: open quotes (count and amount), quotes won and lost in the las
 - **Returns:** `{ "overview": {…} }`.
 
 _No inputs._
+
+### `get_report`: Business report
+
+How the business is doing over a period (default: this month so far), compared with the same number of days before: sales won, win rate, profit and margin on finished jobs, earned per hour, billable vs. shop hours, spending; plus 12 months of sales vs. costs, open jobs against budget, hours by person, best customers and contractors, and spending by supplier.
+
+- **Access:** read (scope `shop.read`)
+- **MCP:** tool `get_report` · **REST:** `GET` or `POST` `/v1/tools/get_report`
+- **Returns:** `{ "report": {…} }`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `from` | string (date) |  | First day (YYYY-MM-DD) |
+| `to` | string (date) |  | Day after the last day (YYYY-MM-DD) |
 
 ### `list_projects`: List projects
 

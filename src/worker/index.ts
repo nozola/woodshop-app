@@ -37,6 +37,8 @@ const all = async <T = any>(c: Ctx, sql: string, ...args: unknown[]) => (await d
 const first = <T = any>(c: Ctx, sql: string, ...args: unknown[]) => db(c).prepare(sql).bind(...args).first<T>();
 const run = (c: Ctx, sql: string, ...args: unknown[]) => db(c).prepare(sql).bind(...args).run();
 const insert = async (c: Ctx, sql: string, ...args: unknown[]) => Number((await run(c, sql, ...args)).meta.last_row_id);
+/** Today's date in the shop's time zone (Mountain). */
+const shopDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' });
 const found = <T>(row: T): NonNullable<T> => (row ?? bad('Not found.')) as NonNullable<T>;
 
 app.onError((err, c) => {
@@ -361,17 +363,22 @@ app.get('/api/projects', async (c) => {
 const projectFields = (b: any) => [need(b.name, 'Project name', 200), str(b.customer_name, 120), str(b.customer_email, 120), str(b.customer_phone, 40),
   oneOf(b.status, PROJECT_STATUS, 'active'), cents(b.price_cents), date(b.due_on), str(b.notes, 4000), ...extraFields(b)];
 
-app.post('/api/projects', requireAdmin, async (c) => c.json({ id: await insert(c,
-  'INSERT INTO projects (name, customer_name, customer_email, customer_phone, status, price_cents, due_on, notes, address, gc_name, gc_phone, gc_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  ...projectFields(await body(c))) }));
+app.post('/api/projects', requireAdmin, async (c) => {
+  const fields = projectFields(await body(c));
+  return c.json({ id: await insert(c,
+    'INSERT INTO projects (name, customer_name, customer_email, customer_phone, status, price_cents, due_on, notes, address, gc_name, gc_phone, gc_email, completed_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ...fields, fields[4] === 'done' ? shopDay() : null) });
+});
 
 app.put('/api/projects/:id', requireAdmin, async (c) => {
   const pid = id(c);
-  const old = found(await first(c, 'SELECT is_shop FROM projects WHERE id = ?', pid));
+  const old = found(await first(c, 'SELECT is_shop, status, completed_on FROM projects WHERE id = ?', pid));
   const fields = projectFields(await body(c));
   if (old.is_shop) { fields[4] = 'active'; fields[5] = 0; } // the Shop project is never billed and never closes
-  await run(c, 'UPDATE projects SET name = ?, customer_name = ?, customer_email = ?, customer_phone = ?, status = ?, price_cents = ?, due_on = ?, notes = ?, address = ?, gc_name = ?, gc_phone = ?, gc_email = ? WHERE id = ?',
-    ...fields, pid);
+  // remember the day it was finished (shop day, Mountain time)
+  const completed = fields[4] !== 'done' ? null : old.status === 'done' ? old.completed_on : shopDay();
+  await run(c, 'UPDATE projects SET name = ?, customer_name = ?, customer_email = ?, customer_phone = ?, status = ?, price_cents = ?, due_on = ?, notes = ?, address = ?, gc_name = ?, gc_phone = ?, gc_email = ?, completed_on = ? WHERE id = ?',
+    ...fields, completed, pid);
   return c.json({ ok: true });
 });
 
@@ -678,6 +685,125 @@ app.get('/api/summary', requireAdmin, async (c) => {
   const active = await first(c, `SELECT COUNT(*) AS n FROM projects WHERE status = 'active' AND is_shop = 0`);
   const running = await all(c, `${timeSelect} WHERE t.ended_at IS NULL ORDER BY t.started_at`);
   return c.json({ open_quotes: quotes, won_90: won.n, lost_90: lost.n, unpaid_bills: bills, active_projects: active.n, clocked_in: running });
+});
+
+// ---------- reports (owner) ----------
+const TZ = 'America/Denver';
+const monthKey = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit' });
+/** The UTC moment a shop day (Mountain time) starts. */
+function dayStart(day: string) {
+  const [y, m, d] = day.split('-').map(Number);
+  for (const h of [6, 7, 5, 8]) {
+    const t = new Date(Date.UTC(y, m - 1, d, h));
+    if (t.toLocaleString('en-US', { timeZone: TZ, hour: 'numeric', hourCycle: 'h23' }) === '0') return t.toISOString();
+  }
+  return new Date(Date.UTC(y, m - 1, d, 7)).toISOString();
+}
+const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+/** Time worked between two shop days, with who, rate, and what kind of time. */
+const timeRows = (c: Ctx, from: string, to: string) => all(c, `SELECT t.user_id, COALESCE(u.name, u.email) AS name, u.hourly_cost_cents AS rate, t.started_at,
+    ${minutesSql} AS minutes, p.is_shop, COALESCE(k.billable, 1) AS billable
+  FROM time_entries t JOIN users u ON u.id = t.user_id JOIN projects p ON p.id = t.project_id LEFT JOIN tasks k ON k.id = t.task_id
+  WHERE t.started_at >= ? AND t.started_at < ?`, dayStart(from), dayStart(to));
+
+async function periodStats(c: Ctx, from: string, to: string) {
+  const sales = await first(c, `SELECT COUNT(*) AS n, COALESCE(SUM(${quoteTotal}), 0) AS cents FROM quotes q WHERE status = 'won' AND decided_on >= ? AND decided_on < ?`, from, to);
+  const lost = await first(c, `SELECT COUNT(*) AS n FROM quotes WHERE status = 'lost' AND decided_on >= ? AND decided_on < ?`, from, to);
+  const sent = await first(c, `SELECT COUNT(*) AS n FROM quotes WHERE sent_on >= ? AND sent_on < ?`, from, to);
+  const spend = await first(c, `SELECT COALESCE(SUM(${billTotal}), 0) AS cents FROM bills b WHERE bill_date >= ? AND bill_date < ?`, from, to);
+  const finished = await all(c, `SELECT id, name, customer_name, completed_on, price_cents FROM projects WHERE is_shop = 0 AND status = 'done' AND completed_on >= ? AND completed_on < ? ORDER BY completed_on DESC`, from, to);
+  for (const p of finished) {
+    const m = await projectMoney(c, p.id);
+    Object.assign(p, { cost_cents: m.cost_cents, hours: m.hours, profit_cents: p.price_cents - m.cost_cents,
+      // what the shop earned for each hour of work, after parts and outside shops
+      per_hour_cents: m.hours > 0 ? Math.round((p.price_cents - m.parts_cents - m.outsourced_cents) / m.hours) : null });
+  }
+  const rows = await timeRows(c, from, to);
+  const h = { hours: 0, billable: 0, nonbillable: 0, shop: 0, labor_cents: 0, shop_cents: 0 };
+  for (const r of rows) {
+    const hrs = r.minutes / 60, cost = hrs * r.rate;
+    h.hours += hrs; h.labor_cents += cost;
+    if (r.is_shop) { h.shop += hrs; h.shop_cents += cost; } else if (r.billable) h.billable += hrs; else h.nonbillable += hrs;
+  }
+  const price = finished.reduce((t: number, p: any) => t + p.price_cents, 0), profit = finished.reduce((t: number, p: any) => t + p.profit_cents, 0);
+  const workedHours = finished.reduce((t: number, p: any) => t + p.hours, 0);
+  const earned = finished.filter((p: any) => p.per_hour_cents != null).reduce((t: number, p: any) => t + p.per_hour_cents * p.hours, 0);
+  const r1 = (x: number) => Math.round(x * 10) / 10;
+  return {
+    stats: {
+      sales_cents: sales.cents, won: sales.n, lost: lost.n, sent: sent.n,
+      win_rate: sales.n + lost.n ? Math.round((sales.n / (sales.n + lost.n)) * 100) : null,
+      avg_job_cents: sales.n ? Math.round(sales.cents / sales.n) : null,
+      finished: finished.length, finished_price_cents: price, finished_profit_cents: profit,
+      margin: price ? Math.round((profit / price) * 100) : null,
+      per_hour_cents: workedHours ? Math.round(earned / workedHours) : null,
+      hours: r1(h.hours), billable_hours: r1(h.billable), nonbillable_hours: r1(h.nonbillable), shop_hours: r1(h.shop),
+      billable_pct: h.hours ? Math.round((h.billable / h.hours) * 100) : null,
+      labor_cents: Math.round(h.labor_cents), shop_cost_cents: Math.round(h.shop_cents), spend_cents: spend.cents,
+    },
+    finished, rows,
+  };
+}
+
+app.get('/api/reports', requireAdmin, async (c) => {
+  const from = date(c.req.query('from')) ?? bad('Pick a start date.'), to = date(c.req.query('to')) ?? bad('Pick an end date.');
+  if (to <= from) bad('The end has to be after the start.');
+  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000);
+  if (days > 800) bad('Pick two years or less.');
+  const prevFrom = addDays(from, -days);
+  const [now, before] = [await periodStats(c, from, to), await periodStats(c, prevFrom, from)];
+
+  // people: hours by kind in this period
+  const people = new Map<number, any>();
+  for (const r of now.rows as any[]) {
+    const p = people.get(r.user_id) ?? { user_id: r.user_id, name: r.name, hours: 0, billable_hours: 0, nonbillable_hours: 0, shop_hours: 0, labor_cents: 0 };
+    const hrs = r.minutes / 60;
+    p.hours += hrs; p.labor_cents += hrs * r.rate;
+    if (r.is_shop) p.shop_hours += hrs; else if (r.billable) p.billable_hours += hrs; else p.nonbillable_hours += hrs;
+    people.set(r.user_id, p);
+  }
+  const r1 = (x: number) => Math.round(x * 10) / 10;
+
+  // the last 12 months (by shop month), whatever the period
+  const thisMonth = shopDay().slice(0, 7) + '-01';
+  const startMonth = (() => { const [y, m] = thisMonth.split('-').map(Number); const d = new Date(Date.UTC(y, m - 12, 1)); return d.toISOString().slice(0, 10); })();
+  const months: string[] = [];
+  for (let i = 0; i < 12; i++) { const [y, m] = startMonth.split('-').map(Number); months.push(new Date(Date.UTC(y, m - 1 + i, 1)).toISOString().slice(0, 7)); }
+  const monthly = new Map(months.map((m) => [m, { month: m, sales_cents: 0, labor_cents: 0, bills_cents: 0 }]));
+  const endDay = addDays(shopDay(), 1);
+  for (const r of await all(c, `SELECT substr(decided_on, 1, 7) AS m, SUM(${quoteTotal}) AS cents FROM quotes q WHERE status = 'won' AND decided_on >= ? AND decided_on < ? GROUP BY m`, startMonth, endDay))
+    if (monthly.has(r.m)) monthly.get(r.m)!.sales_cents = r.cents;
+  for (const r of await all(c, `SELECT substr(bill_date, 1, 7) AS m, SUM(${billTotal}) AS cents FROM bills b WHERE bill_date >= ? AND bill_date < ? GROUP BY m`, startMonth, endDay))
+    if (monthly.has(r.m)) monthly.get(r.m)!.bills_cents = r.cents;
+  for (const r of await timeRows(c, startMonth, endDay) as any[]) {
+    const m = monthly.get(monthKey.format(new Date(r.started_at)));
+    if (m) m.labor_cents += (r.minutes / 60) * r.rate;
+  }
+
+  // open jobs: are they on budget?
+  const active = await all(c, `SELECT id, name, customer_name, status, due_on, price_cents,
+      (SELECT COALESCE(SUM(est_hours), 0) FROM tasks k WHERE k.project_id = p.id AND k.kind = 'shop') AS est_hours
+    FROM projects p WHERE is_shop = 0 AND status != 'done' ORDER BY due_on IS NULL, due_on, id`);
+  for (const p of active) { const m = await projectMoney(c, p.id); Object.assign(p, { cost_cents: m.cost_cents, hours: m.hours }); }
+
+  const group = (col: string) => all(c, `SELECT ${col} AS name, COUNT(*) AS won, SUM(${quoteTotal}) AS cents FROM quotes q
+    WHERE status = 'won' AND ${col} IS NOT NULL AND decided_on >= ? AND decided_on < ? GROUP BY lower(${col}) ORDER BY cents DESC LIMIT 10`, from, to);
+
+  return c.json({
+    period: { from, to }, previous: { from: prevFrom, to: from },
+    now: now.stats, before: before.stats,
+    pipeline: await first(c, `SELECT COUNT(*) AS n, COALESCE(SUM(${quoteTotal}), 0) AS cents FROM quotes q WHERE status IN ('draft', 'sent')`),
+    unpaid: await first(c, `SELECT COUNT(*) AS n, COALESCE(SUM(${billTotal}), 0) AS cents, COALESCE(SUM(CASE WHEN due_date < ? THEN 1 ELSE 0 END), 0) AS overdue FROM bills b WHERE paid_on IS NULL`, shopDay()),
+    monthly: [...monthly.values()].map((m) => ({ ...m, labor_cents: Math.round(m.labor_cents) })),
+    finished: now.finished, active,
+    people: [...people.values()].map((p) => ({ ...p, hours: r1(p.hours), billable_hours: r1(p.billable_hours), nonbillable_hours: r1(p.nonbillable_hours), shop_hours: r1(p.shop_hours), labor_cents: Math.round(p.labor_cents) }))
+      .sort((a, b) => b.hours - a.hours),
+    suppliers: await all(c, `SELECT s.id, s.name, COUNT(*) AS bills, SUM(${billTotal}) AS cents FROM bills b JOIN suppliers s ON s.id = b.supplier_id
+      WHERE b.bill_date >= ? AND b.bill_date < ? GROUP BY s.id ORDER BY cents DESC LIMIT 10`, from, to),
+    customers: await group('customer_name'),
+    contractors: await group('gc_name'),
+  });
 });
 
 // ---------- AI connector (Claude etc.) ----------

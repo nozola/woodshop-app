@@ -114,6 +114,14 @@ export const TOOLS: Tool[] = [
     description: 'Shop at a glance: open quotes (count and amount), quotes won and lost in the last 90 days, unpaid bills (count, amount, overdue), active projects, and who is clocked in now.',
     input: obj({}), output: out('overview', { type: 'object' }),
     run: async (_, api) => ({ overview: await api('GET', '/api/summary') }) }),
+  t({ name: 'get_report', title: 'Business report', access: 'read',
+    description: 'How the business is doing over a period (default: this month so far), compared with the same number of days before: sales won, win rate, profit and margin on finished jobs, earned per hour, billable vs. shop hours, spending; plus 12 months of sales vs. costs, open jobs against budget, hours by person, best customers and contractors, and spending by supplier.',
+    input: obj({ from: date('First day'), to: date('Day after the last day') }), output: out('report', { type: 'object' }),
+    run: async (a, api) => {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' });
+      const to = a.to ?? new Date(Date.parse(`${today}T12:00:00Z`) + 86400000).toISOString().slice(0, 10);
+      return { report: await api('GET', `/api/reports?from=${a.from ?? today.slice(0, 8) + '01'}&to=${to}`) };
+    } }),
   t({ name: 'list_projects', title: 'List projects', access: 'read',
     description: 'All projects with customer, contractor, status, due date, price, task counts, hours and job cost so far (labor, parts, outsourced). The built-in Shop project (is_shop = 1) holds time that is not for a customer and is never billed or quoted.',
     input: obj({ status: oneOf(['planned', 'active', 'on_hold', 'done'], 'Only projects with this status') }), output: list('projects', PROJECT_OUT),
