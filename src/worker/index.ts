@@ -350,7 +350,7 @@ async function projectMoney(c: Ctx, pid: number) {
 }
 
 app.get('/api/projects', async (c) => {
-  const rows = await all(c, `SELECT p.id, p.name, p.customer_name, p.gc_name, p.status, p.due_on, p.price_cents, p.created_at, p.is_shop,
+  const rows = await all(c, `SELECT p.id, p.name, p.customer_name, p.gc_name, p.status, p.due_on, p.price_cents, p.created_at, p.is_shop, p.cover_photo_id,
       (SELECT COUNT(*) FROM tasks k WHERE k.project_id = p.id) AS task_count,
       (SELECT COUNT(*) FROM tasks k WHERE k.project_id = p.id AND k.status = 'done') AS tasks_done,
       (SELECT COUNT(*) FROM photos f WHERE f.project_id = p.id) AS photo_count

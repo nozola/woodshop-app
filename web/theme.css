@@ -297,3 +297,7 @@ td.neg { color: var(--danger); }
 .comment-body { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
 .danger-link { color: var(--danger); }
 @media (max-width: 760px) { .cover { height: 150px; } .composer { padding: 12px; } .comments li { padding: 12px; } }
+.proj-cell { display: flex; align-items: center; gap: 12px; }
+.proj-cell .thumb { flex: none; width: 44px; height: 44px; border-radius: var(--radius-s); object-fit: cover; background: var(--surface-2); }
+.proj-cell .thumb.none { border: 1px dashed var(--border); background: transparent; }
+@media (max-width: 640px) { .proj-cell .thumb { width: 36px; height: 36px; } }

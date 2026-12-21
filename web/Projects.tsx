@@ -8,7 +8,7 @@ import { QuotePanel } from './Quotes';
 import { shrinkPhoto } from './shrink';
 
 interface Money { hours: number; nonbillable_hours: number; labor_cents: number; parts_cents: number; outsourced_cents: number; cost_cents: number }
-interface ProjectRow extends Partial<Money> { id: number; name: string; customer_name: string | null; gc_name: string | null; status: string; due_on: string | null; price_cents?: number;
+interface ProjectRow extends Partial<Money> { id: number; name: string; customer_name: string | null; gc_name: string | null; status: string; due_on: string | null; price_cents?: number; cover_photo_id: number | null;
   task_count: number; tasks_done: number; photo_count: number; is_shop: number }
 interface Task { id: number; name: string; kind: 'shop' | 'outsourced'; supplier_id: number | null; supplier_name: string | null; est_hours: number | null;
   est_cost_cents?: number | null; billed_cents?: number; status: 'todo' | 'doing' | 'done'; hours: number; billable: number }
@@ -53,7 +53,10 @@ export function ProjectsPage({ me }: { me: Me }) {
               <tbody>
                 {rows.map((p) => (
                   <tr key={p.id} className="click" onClick={() => navigate(`/projects/${p.id}`)}>
-                    <td><Link to={`/projects/${p.id}`}>{p.name}</Link><span className="sub">{[p.customer_name, p.gc_name && `via ${p.gc_name}`].filter(Boolean).join(' · ')}{tab === 'all' && <> · <Pill s={p.status} /></>}</span></td>
+                    <td><div className="proj-cell">
+                      {p.cover_photo_id ? <img className="thumb" src={`/api/photos/${p.cover_photo_id}/file`} alt="" loading="lazy" /> : <span className="thumb none" aria-hidden="true" />}
+                      <div><Link to={`/projects/${p.id}`}>{p.name}</Link><span className="sub">{[p.customer_name, p.gc_name && `via ${p.gc_name}`].filter(Boolean).join(' · ')}{tab === 'all' && <> · <Pill s={p.status} /></>}</span></div>
+                    </div></td>
                     <td className="hide-phone">{dateFmt(p.due_on)}</td>
                     <td className="num">{p.tasks_done}/{p.task_count}</td>
                     <td className="num">{p.hours != null ? p.hours.toFixed(1) : '–'}</td>

@@ -341,6 +341,13 @@ await test('project comments open first; everyone can add notes; a photo can be 
   await owner.getByRole('tab', { name: /Comments/ }).click();
   await cover.click();
   await owner.getByRole('tab', { name: 'Photos' }).and(owner.locator('[aria-pressed="true"]')).waitFor();
+  // the Projects list shows the cover as a small picture next to the name
+  await owner.goto(`${BASE}/projects`);
+  const row = owner.locator('tr', { hasText: 'Walnut dining table' });
+  assert.equal(await row.locator('img.thumb').getAttribute('src'), `/api/photos/${photoId}/file`);
+  await owner.locator('tr', { hasText: 'Kitchen cabinets' }).locator('.thumb.none').waitFor();
+  await shot(owner, 'projects-thumbs');
+  await owner.goto(`${BASE}/projects/${projectId}?tab=photos`);
   // only this project's photos can be the cover
   const other = (await call(owner, '/api/projects')).json.find((p) => p.name === 'Kitchen cabinets').id;
   assert.equal((await call(owner, `/api/projects/${other}/cover`, { method: 'PUT', body: { photo_id: photoId } })).status, 400);
