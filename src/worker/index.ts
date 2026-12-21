@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { currentUser, devLogin, googleCallback, googleLogin, logout, requireAdmin, requireUser, type Ctx, type Env, type User } from './auth';
+import { connector } from './connector';
 
 type App = { Bindings: Env; Variables: { user: User } };
 const app = new Hono<App>();
@@ -669,6 +670,9 @@ app.get('/api/summary', requireAdmin, async (c) => {
   const running = await all(c, `${timeSelect} WHERE t.ended_at IS NULL ORDER BY t.started_at`);
   return c.json({ open_quotes: quotes, won_90: won.n, lost_90: lost.n, unpaid_bills: bills, active_projects: active.n, clocked_in: running });
 });
+
+// ---------- AI connector (Claude etc.) ----------
+connector(app);
 
 app.all('/api/*', (c) => c.json({ error: 'Not found.' }, 404));
 

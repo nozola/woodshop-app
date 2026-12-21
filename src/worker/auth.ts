@@ -13,6 +13,8 @@ export interface Env {
   GOOGLE_TOKEN_URL?: string;
   ADMIN_EMAILS?: string;
   DEV_LOGIN?: string;
+  /** Set only inside the worker, for calls an AI connector makes on someone's behalf. Never comes from a request. */
+  MCP_USER?: User;
 }
 export interface User { id: number; email: string; name: string | null; role: 'admin' | 'worker' | 'none'; hourly_cost_cents: number }
 export type Ctx = Context<{ Bindings: Env; Variables: { user: User } }>;
@@ -21,10 +23,10 @@ const SESSION = 'gh_session';
 const OAUTH = 'gh_oauth';
 const enc = new TextEncoder();
 
-const b64url = (b: ArrayBuffer | Uint8Array) =>
+export const b64url = (b: ArrayBuffer | Uint8Array) =>
   btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const fromB64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
-const randomId = (n = 16) => b64url(crypto.getRandomValues(new Uint8Array(n)));
+export const randomId = (n = 16) => b64url(crypto.getRandomValues(new Uint8Array(n)));
 
 async function hmac(data: string, secret: string) {
   if (!secret || secret.length < 16) throw new Error('SESSION_SECRET is missing or too short');
@@ -81,7 +83,10 @@ export async function googleLogin(c: Ctx) {
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return c.text('Google sign-in is not set up yet. See docs/SETUP.md.', 503);
   const url = new URL(c.req.url);
   const state = randomId(), verifier = randomId(32);
-  setCookie(c, OAUTH, await sign({ state, verifier, exp: Date.now() + 600000 }, env.SESSION_SECRET),
+  // where to go after signing in (only our own connector Allow page)
+  const next = c.req.query('next') ?? '';
+  const to = /^\/oauth\/authorize\?/.test(next) ? next : '/';
+  setCookie(c, OAUTH, await sign({ state, verifier, to, exp: Date.now() + 600000 }, env.SESSION_SECRET),
     { httpOnly: true, secure: !isLocal(url), sameSite: 'Lax', path: '/auth', maxAge: 600 });
   const challenge = b64url(await crypto.subtle.digest('SHA-256', enc.encode(verifier)));
   const a = new URL(env.GOOGLE_AUTH_BASE || 'https://accounts.google.com/o/oauth2/v2/auth');
@@ -95,7 +100,7 @@ export async function googleLogin(c: Ctx) {
 export async function googleCallback(c: Ctx) {
   const env = c.env;
   const url = new URL(c.req.url);
-  const o = await verify<{ state: string; verifier: string }>(getCookie(c, OAUTH), env.SESSION_SECRET);
+  const o = await verify<{ state: string; verifier: string; to?: string }>(getCookie(c, OAUTH), env.SESSION_SECRET);
   deleteCookie(c, OAUTH, { path: '/auth' });
   const err = url.searchParams.get('error');
   if (err) return errRedirect(c, err === 'access_denied' ? 'Google sign-in was canceled.' : 'Google sign-in failed.');
@@ -115,7 +120,7 @@ export async function googleCallback(c: Ctx) {
   if (claims.aud !== env.GOOGLE_CLIENT_ID) return errRedirect(c, 'Google sign-in failed.');
   if (!claims.email || claims.email_verified === false) return errRedirect(c, 'That Google account has no verified email.');
   const msg = await admit(c, String(claims.email).toLowerCase(), claims.name ?? null);
-  return msg ? errRedirect(c, msg) : c.redirect('/');
+  return msg ? errRedirect(c, msg) : c.redirect(o.to?.startsWith('/oauth/authorize?') ? o.to : '/');
 }
 
 /** Local testing only: sign in as any email without Google. Off unless DEV_LOGIN=true and the address is local. */
@@ -132,6 +137,7 @@ export function logout(c: Ctx) {
 }
 
 export async function currentUser(c: Ctx): Promise<User | null> {
+  if (c.env.MCP_USER) return c.env.MCP_USER;
   const s = await verify<{ email: string }>(getCookie(c, SESSION), c.env.SESSION_SECRET);
   if (!s) return null;
   const u = await c.env.DB.prepare('SELECT id, email, name, role, hourly_cost_cents FROM users WHERE email = ?').bind(s.email).first<User>();

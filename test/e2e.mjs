@@ -3,6 +3,7 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 
 const BASE = 'http://127.0.0.1:8787';
 const GOOGLE = 'http://127.0.0.1:8790';
@@ -473,6 +474,118 @@ await test('a supplier price list updates prices by part number or name and adds
   await panel(owner).getByRole('button', { name: 'Done' }).click();
   await owner.locator('tr', { hasText: 'Maple 4/4' }).getByText('$6.50').waitFor();
   assert.equal(await owner.locator('tr', { hasText: 'Oak 4/4' }).count(), 0);
+});
+
+await test('AI connector: Claude can connect with the owner\'s OK, use tools, and be turned off', async () => {
+  const b64 = (buf) => buf.toString('base64url');
+  // the app tells AI apps how to sign in
+  const meta = await (await fetch(`${BASE}/.well-known/oauth-protected-resource/mcp`)).json();
+  assert.equal(meta.resource, `${BASE}/mcp`);
+  const as = await (await fetch(`${BASE}/.well-known/oauth-authorization-server`)).json();
+  assert.equal(as.token_endpoint, `${BASE}/oauth/token`);
+  const noToken = await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+  assert.equal(noToken.status, 401);
+  assert.match(noToken.headers.get('www-authenticate'), /resource_metadata=/);
+  // only Claude or this computer may register
+  const evil = await fetch(as.registration_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ redirect_uris: ['https://evil.example/cb'] }) });
+  assert.equal(evil.status, 400);
+  const redirect = 'http://localhost:9911/callback';
+  const reg = await (await fetch(as.registration_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_name: 'Claude', redirect_uris: [redirect], token_endpoint_auth_method: 'none' }) })).json();
+  const verifier = b64(randomBytes(32));
+  const challenge = b64(createHash('sha256').update(verifier).digest());
+  const authUrl = `${as.authorization_endpoint}?` + new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: redirect, state: 'xyz', code_challenge: challenge, code_challenge_method: 'S256' });
+  // someone not signed in is sent to Google first
+  const anon = await fetch(authUrl, { redirect: 'manual' });
+  assert.match(anon.headers.get('location'), /^\/auth\/google\?next=%2Foauth%2Fauthorize/);
+  // a worker can't connect an AI
+  await worker.goto(authUrl);
+  await worker.getByRole('heading', { name: 'Only owners can connect an AI' }).waitFor();
+  // the owner presses Allow and Claude gets a code
+  await owner.goto(authUrl);
+  await owner.getByRole('heading', { name: 'Connect Claude?' }).waitFor();
+  await owner.getByText("It can't delete anything").waitFor();
+  const [allowed] = await Promise.all([
+    owner.waitForResponse((r) => r.url().endsWith('/oauth/authorize') && r.request().method() === 'POST'),
+    owner.getByRole('button', { name: 'Allow' }).click(),
+  ]);
+  assert.equal(allowed.status(), 302);
+  const back = new URL(allowed.headers().location);
+  assert.equal(back.origin + back.pathname, redirect);
+  await owner.waitForURL((u) => !u.href.includes('/oauth/authorize')).catch(() => {}); // nothing is listening at the Claude address in tests
+  await owner.goto(`${BASE}/home`);
+  assert.equal(back.searchParams.get('state'), 'xyz');
+  const code = back.searchParams.get('code');
+  const tokenCall = (params) => fetch(as.token_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params) });
+  assert.equal((await tokenCall({ grant_type: 'authorization_code', code, redirect_uri: redirect, client_id: reg.client_id, code_verifier: 'wrong' })).status, 400);
+  const tok = await (await tokenCall({ grant_type: 'authorization_code', code, redirect_uri: redirect, client_id: reg.client_id, code_verifier: verifier })).json();
+  assert.ok(tok.access_token && tok.refresh_token);
+  assert.equal((await tokenCall({ grant_type: 'authorization_code', code, redirect_uri: redirect, client_id: reg.client_id, code_verifier: verifier })).status, 400, 'a code works once');
+
+  let n = 0;
+  const rpc = async (access, method, params) => {
+    const r = await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${access}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: ++n, method, params }) });
+    return { status: r.status, json: r.status === 200 ? await r.json() : null };
+  };
+  const tool = async (name, args = {}) => {
+    const r = await rpc(tok.access_token, 'tools/call', { name, arguments: args });
+    const res = r.json.result;
+    if (res.isError) throw new Error(`${name}: ${res.content[0].text}`);
+    return JSON.parse(res.content[0].text);
+  };
+  const init = await rpc(tok.access_token, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+  assert.equal(init.json.result.protocolVersion, '2025-06-18');
+  const names = (await rpc(tok.access_token, 'tools/list')).json.result.tools.map((t) => t.name);
+  assert.ok(names.includes('create_quote') && names.includes('log_time'));
+  assert.ok(!names.some((x) => /delete|remove/.test(x)), 'no tool deletes things');
+
+  // money comes back in dollars
+  const projects = await tool('list_projects');
+  const kitchen = projects.find((p) => p.name === 'Kitchen cabinets');
+  assert.equal(typeof kitchen.price, 'number');
+  assert.equal(kitchen.price_cents, undefined);
+  // make a quote, change it, win it
+  const q = await tool('create_quote', { title: 'Mudroom bench', customer_name: 'Sam Rivers', address: '12 Elm St',
+    lines: [{ kind: 'labor', description: 'Build bench', qty: 6, unit: 'hrs', unit_price: 75 }, { kind: 'material', description: 'White oak', qty: 1, unit_price: 180.5 }] });
+  let quote = await tool('get_quote', { quote_id: q.id });
+  assert.equal(quote.total, 630.5);
+  await tool('update_quote', { quote_id: q.id, status: 'sent', sent_on: '2026-12-18' });
+  quote = await tool('get_quote', { quote_id: q.id });
+  assert.equal(quote.status, 'sent');
+  assert.equal(quote.lines.length, 2, 'lines kept when not given');
+  assert.equal(quote.address, '12 Elm St');
+  const won = await tool('mark_quote_won', { quote_id: q.id });
+  const proj = await tool('get_project', { project_id: won.project_id });
+  assert.equal(proj.price, 630.5);
+  assert.equal(proj.tasks[0].name, 'Build bench');
+  await tool('update_project', { project_id: won.project_id, due_on: '2027-01-15' });
+  const after = await tool('get_project', { project_id: won.project_id });
+  assert.equal(after.due_on, '2027-01-15');
+  assert.equal(after.customer_name, 'Sam Rivers', 'other fields kept');
+  await tool('log_time', { project_id: won.project_id, task_id: proj.tasks[0].id, started_at: '2026-12-18T08:00:00-07:00', ended_at: '2026-12-18T10:30:00-07:00', note: 'cut parts' });
+  assert.equal((await tool('get_project', { project_id: won.project_id })).money.hours, 2.5);
+  // the app's own rules still apply
+  const bad = await rpc(tok.access_token, 'tools/call', { name: 'create_quote', arguments: { title: 'No customer' } });
+  assert.equal(bad.json.result.isError, true);
+  assert.match(bad.json.result.content[0].text, /Customer name is required/);
+  // it shows in the app
+  await owner.goto(`${BASE}/projects/${won.project_id}`);
+  await owner.locator('h1', { hasText: 'Mudroom bench' }).waitFor();
+
+  // refresh gives new tokens; the old refresh token stops working
+  const tok2 = await (await tokenCall({ grant_type: 'refresh_token', refresh_token: tok.refresh_token, client_id: reg.client_id })).json();
+  assert.ok(tok2.access_token);
+  assert.equal((await tokenCall({ grant_type: 'refresh_token', refresh_token: tok.refresh_token, client_id: reg.client_id })).status, 400);
+  // the owner turns it off on the Team page
+  await owner.locator('.menu').getByRole('link', { name: 'Team' }).click();
+  const row = owner.locator('tr', { hasText: 'Claude' });
+  await row.getByText('for Olivia Owner').waitFor();
+  await row.getByRole('button', { name: 'Turn off' }).click();
+  await panel(owner).getByRole('button', { name: 'Turn off' }).click();
+  await owner.getByText('Nothing connected yet.').waitFor();
+  assert.equal((await rpc(tok2.access_token, 'tools/list')).status, 401);
+  assert.equal((await tokenCall({ grant_type: 'refresh_token', refresh_token: tok2.refresh_token, client_id: reg.client_id })).status, 400);
 });
 
 await test('a turned-off person is signed out', async () => {
