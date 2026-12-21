@@ -7,7 +7,7 @@
     "directory": "./dist",
     "not_found_handling": "single-page-application",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/auth/*", "/oauth/*", "/mcp", "/v1", "/v1/*", "/.well-known/*"]
+    "run_worker_first": true // the worker sends the old address to the new one, then hands back the files
   },
   "d1_databases": [
     {
@@ -28,6 +28,7 @@
   "vars": {
     "APP_NAME": "Greenhaven Studios",
     "DEV_LOGIN": "false",
+    "CANONICAL_HOST": "app.greenhavenstudios.com", // visits to the old workers.dev address are sent here
     "ADMIN_EMAILS": "nozola@gmail.com" // owners on first sign-in (comma-separated)
     // Secrets (set in Cloudflare, never here): SESSION_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
   }

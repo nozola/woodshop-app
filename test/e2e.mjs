@@ -871,6 +871,25 @@ await test('changes from another website are blocked', async () => {
   assert.equal(r.status, 403);
 });
 
+await test('the old workers.dev address sends visits to app.greenhavenstudios.com', async () => {
+  const { request } = await import('node:http');
+  const hit = (path, method = 'GET', host = 'greenhaven-shop.example.workers.dev') => new Promise((ok, fail) => {
+    request(`${BASE}${path}`, { method, headers: { Host: host } }, (r) => { r.resume(); ok(r); }).on('error', fail).end();
+  });
+  let r = await hit(`/projects/${projectId}?tab=photos`);
+  assert.equal(r.statusCode, 301);
+  assert.equal(r.headers.location, `https://app.greenhavenstudios.com/projects/${projectId}?tab=photos`);
+  r = await hit('/mcp', 'POST');
+  assert.equal(r.statusCode, 308);
+  assert.equal(r.headers.location, 'https://app.greenhavenstudios.com/mcp');
+  // the shop's own address is not redirected, and pictures and pages still load
+  r = await hit('/logo-mark.png', 'GET', '127.0.0.1:8787');
+  assert.equal(r.statusCode, 200);
+  assert.match(r.headers['content-type'], /image\/png/);
+  r = await hit('/projects', 'GET', '127.0.0.1:8787');
+  assert.equal(r.statusCode, 200);
+});
+
 await test('phone (390px): pages fit, Menu is at the bottom, side panel is full screen', async () => {
   const cookies = await owner.context().cookies();
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });

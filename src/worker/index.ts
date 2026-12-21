@@ -849,4 +849,18 @@ connector(app);
 
 app.all('/api/*', (c) => c.json({ error: 'Not found.' }, 404));
 
-export default app;
+// Everything else is the web app's files.
+app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw));
+
+// The old workers.dev address sends everyone to the shop's own address.
+export default {
+  fetch(req: Request, env: Env, ctx: ExecutionContext) {
+    const url = new URL(req.url);
+    if (env.CANONICAL_HOST && url.hostname.endsWith('.workers.dev')) {
+      url.protocol = 'https:'; url.hostname = env.CANONICAL_HOST; url.port = '';
+      return Response.redirect(url.toString(), req.method === 'GET' || req.method === 'HEAD' ? 301 : 308);
+    }
+    return app.fetch(req, env, ctx);
+  },
+};
+export { app };

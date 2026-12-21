@@ -14,6 +14,7 @@ export interface Env {
   GOOGLE_AUTH_BASE?: string;
   GOOGLE_TOKEN_URL?: string;
   ADMIN_EMAILS?: string;
+  CANONICAL_HOST?: string;
   DEV_LOGIN?: string;
   /** Set only inside the worker, for calls an AI connector makes on someone's behalf. Never comes from a request. */
   MCP_USER?: User;

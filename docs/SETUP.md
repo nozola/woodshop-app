@@ -16,6 +16,7 @@ About 30 minutes, once. You need a Cloudflare account (free plan is fine) and a 
 2. Where you bought the domain, replace its nameservers with those two. This can take up to a day to switch over.
 3. When Cloudflare says the domain is active: Workers & Pages > greenhaven-shop > Settings > Domains & Routes > Add > Custom domain > `app.greenhavenstudios.com`.
 4. The main `greenhavenstudios.com` stays free for a public website later.
+5. Visits to the old `workers.dev` address are sent to `CANONICAL_HOST` (set in `wrangler.jsonc`). Clear it to turn that off.
 
 ## 2. Google sign-in
 1. Go to console.cloud.google.com, make a project called "Greenhaven Shop".
